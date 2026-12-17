@@ -1,0 +1,1 @@
+{"stream": "moa_part_gradual_q10", "model": "BR-sGBDT-g10-d0.05-l1-s40-NBinit-NBplatt-mf100-D10-Anone", "seed": 3, "status": "memory_limit", "detail": "peak memory above 3000 MB at instance 18800"}

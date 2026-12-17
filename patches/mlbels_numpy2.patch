@@ -1,0 +1,25 @@
+diff --git a/EBLS.py b/EBLS.py
+index b0f6499..74e8e1b 100644
+--- a/EBLS.py
++++ b/EBLS.py
+@@ -222,9 +222,9 @@ class EBLS():
+         return np.maximum(data,0)
+ 
+     def pinv2(self,A,row,reg):
+-        return np.mat(reg*np.eye(A.shape[1])+A).I.dot(row)
++        return np.asmatrix(reg*np.eye(A.shape[1])+A).I.dot(row)
+     def pinv(self,A,reg):
+-        return np.mat(reg*np.eye(A.shape[1])+A.T.dot(A)).I.dot(A.T)
++        return np.asmatrix(reg*np.eye(A.shape[1])+A.T.dot(A)).I.dot(A.T)
+ 
+     def shrinkage(self,a,b):
+         z = np.maximum(a - b, 0) - np.maximum( -a - b, 0)
+@@ -245,7 +245,7 @@ class EBLS():
+         ok = x1
+         uk = x1
+         
+-        L1 = np.mat(AABB + np.eye(A.shape[1])).I
++        L1 = np.asmatrix(AABB + np.eye(A.shape[1])).I
+         
+         L2_1 = A.T.dot(b) + L2_prev
+         #L2_1 = normalize(L2_1)

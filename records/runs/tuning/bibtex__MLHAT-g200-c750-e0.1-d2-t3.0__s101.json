@@ -1,0 +1,1 @@
+{"stream": "bibtex", "model": "MLHAT-g200-c750-e0.1-d2-t3.0", "seed": 101, "status": "memory_limit", "detail": "peak RSS above 3000 MB at instance 500"}

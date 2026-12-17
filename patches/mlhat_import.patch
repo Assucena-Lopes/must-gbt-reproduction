@@ -1,0 +1,13 @@
+diff --git a/src/multioutput/mlhat_nodes/adaptive.py b/src/multioutput/mlhat_nodes/adaptive.py
+index 682a6e8..8f67ce2 100644
+--- a/src/multioutput/mlhat_nodes/adaptive.py
++++ b/src/multioutput/mlhat_nodes/adaptive.py
+@@ -1,7 +1,7 @@
+ import math
+ import typing
+ from river import stats as st
+-from river.multioutput.mlhat_nodes.base import LeafMultiLabel, MultiLabelAdaptiveNode
++from multioutput.mlhat_nodes.base import LeafMultiLabel, MultiLabelAdaptiveNode
+ from river.tree.nodes import branch
+ from river.utils.random import poisson
+ 
