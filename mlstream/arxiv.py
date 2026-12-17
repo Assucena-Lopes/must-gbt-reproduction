@@ -12,7 +12,7 @@ RAW = ROOT / "data" / "raw" / "arxiv"
 META = RAW / "arxiv_cs_meta.parquet"
 SNAPSHOT = "librarian-bots/arxiv-metadata-snapshot"
 SNAPSHOT_REVISION = "5071ce89fe1da64b9d51284b44b924412cd044b7"
-CHATGPT = "2022-11-30"
+EVENT_DATE = "2022-11-30"
 TOKEN = re.compile(r"(?u)\b[a-z][a-z0-9\-]+\b")
 
 
@@ -89,7 +89,7 @@ def build(name="arxiv_cs_hash", start="2018-01-01", end="2026-10-01", per_month=
     tfidf = TfidfTransformer(sublinear_tf=True).fit(vec.transform(_texts(pre)))
     X = tfidf.transform(vec.transform(_texts(s))).astype(np.float32).toarray()
     dates = s.v1.dt.strftime("%Y-%m-%d").to_numpy()
-    events = {CHATGPT: int(np.searchsorted(dates, CHATGPT))}
+    events = {EVENT_DATE: int(np.searchsorted(dates, EVENT_DATE))}
     out = RAW / f"{name}.npz"
     np.savez_compressed(
         out, X=X, Y=Y, labels=np.array(names, dtype=object),
