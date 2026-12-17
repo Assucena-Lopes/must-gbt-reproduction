@@ -1,0 +1,1 @@
+{"stream": "arxiv_cs_hash", "model": "BR-LevBag-w3-d0.002-g50", "seed": 4, "status": "memory_limit", "detail": "peak memory above 3000 MB at instance 100"}

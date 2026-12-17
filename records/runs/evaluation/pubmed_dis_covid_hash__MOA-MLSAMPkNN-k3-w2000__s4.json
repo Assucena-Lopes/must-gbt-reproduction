@@ -1,0 +1,1 @@
+{"stream": "pubmed_dis_covid_hash", "model": "MOA-MLSAMPkNN-k3-w2000", "seed": 4, "status": "memory_limit", "detail": "JVM heap above 3000 MB"}

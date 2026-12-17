@@ -1,0 +1,1 @@
+{"stream": "ohsumed_ord", "model": "BR-ARF-l3-g50-f0.6", "seed": 2, "status": "memory_limit", "detail": "peak memory above 3000 MB at instance 1000"}
