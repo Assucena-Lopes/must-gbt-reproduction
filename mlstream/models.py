@@ -132,6 +132,8 @@ def _must(name, n_labels, n_features, seed, n_models):
 
 
 def build(name: str, n_labels: int, n_features: int, seed: int = 0, n_models: int = 10, budget: float = BR_BUDGET_MB):
+    if name.endswith("-nocap"):
+        return build(name[:-6], n_labels, n_features, seed, n_models, budget=float("inf"))
     if name.startswith("sGBDT-MO") or name.startswith("BR-sGBDT"):
         return _must(name, n_labels, n_features, seed, n_models)
     if name == "BR-LR":

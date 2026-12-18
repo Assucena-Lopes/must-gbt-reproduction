@@ -14,7 +14,7 @@ from experiments.config import MAX_HOURS, MEMORY_LIMIT_MB, ROOT, RUNS
 from mlstream import evaluate, models, moa_streams
 from mlstream.streams import load_stream
 
-HEAVY = ("BR-ARF", "BR-SRP", "BR-LevBag", "MLHAT", "BR-sGBDT", "MOA-BR-SGBT")
+HEAVY = ("BR-ARF", "BR-SRP", "BR-LevBag", "MLHAT", "BR-sGBDT", "MOA-BR", "XGB-")
 
 
 def out_path(out_dir: Path, stream, model, seed):
@@ -45,7 +45,7 @@ def _time_dnf_seed(out_dir, stream, model, seed):
     return None
 
 
-def run_job(job, out_dir: Path, max_hours: float, infer_time_dnf: bool):
+def run_job(job, out_dir: Path, max_hours: float, infer_time_dnf: bool, memory_mb: float = MEMORY_LIMIT_MB):
     stream, model, seed = job
     out = out_path(out_dir, stream, model, seed)
     if out.exists():
@@ -76,31 +76,52 @@ def run_job(job, out_dir: Path, max_hours: float, infer_time_dnf: bool):
                        chunk_size=mlbels.chunk_size_for(len(X)), **info)
             _write(out, res)
             return out.name, f"{wall:.0f} s, micro-F1 {res['overall']['micro_f1']:.3f}"
-        if model.startswith("MOA-"):
-            from mlstream import moa_bridge
+        if model.startswith("XGB-"):
+            from mlstream import batch_xgb
+            t0, c0 = time.perf_counter(), time.process_time()
             try:
-                S, wall, cpu, peak = moa_bridge.run(model, X, Y, seed, heap_mb=MEMORY_LIMIT_MB, cpu_limit_s=cpu_limit,
-                                                    timeout_s=wall_limit)
-            except moa_bridge.JavaOutOfMemory as e:
+                S, extra = batch_xgb.run(X, Y, **batch_xgb.parse(model), memory_limit_mb=memory_mb,
+                                         time_limit_s=cpu_limit, wall_limit_s=wall_limit)
+            except evaluate.MemoryBudgetExceeded as e:
                 _write(out, {**base, "status": "memory_limit", "detail": str(e)})
                 return out.name, f"DNF memory ({e})"
-            except moa_bridge.JavaWallBackstop as e:
+            except evaluate.WallBackstopExceeded as e:
                 _write(out, {**base, "status": "wall_backstop", "detail": str(e)})
                 return out.name, f"wall-clock backstop, run again ({e})"
-            except moa_bridge.JavaTimeout as e:
+            except evaluate.TimeBudgetExceeded as e:
                 _write(out, {**base, "status": "time_limit", "detail": str(e)})
+                return out.name, f"DNF time ({e})"
+            wall, cpu = time.perf_counter() - t0, time.process_time() - c0
+            res = evaluate.from_scores(Y, S, window=window)
+            _save_scores(out, S=S.astype(np.float16))
+            res.update(time_s=wall, cpu_time_s=cpu, peak_rss_mb=evaluate.rss_mb(), peak_footprint_mb=evaluate.footprint_mb(),
+                       model_mb=float("nan"), **extra, **info)
+            _write(out, res)
+            return out.name, f"{wall:.0f} s, micro-F1 {res['overall']['micro_f1']:.3f}"
+        if model.startswith("MOA-"):
+            from mlstream import moa_bridge
+            extra = {}
+            try:
+                S, wall, cpu, peak = moa_bridge.run(model, X, Y, seed, heap_mb=int(memory_mb), cpu_limit_s=cpu_limit,
+                                                    timeout_s=wall_limit, info=extra)
+            except moa_bridge.JavaOutOfMemory as e:
+                _write(out, {**base, "status": "memory_limit", "detail": str(e), **extra})
+                return out.name, f"DNF memory ({e})"
+            except moa_bridge.JavaWallBackstop as e:
+                _write(out, {**base, "status": "wall_backstop", "detail": str(e), **extra})
+                return out.name, f"wall-clock backstop, run again ({e})"
+            except moa_bridge.JavaTimeout as e:
+                _write(out, {**base, "status": "time_limit", "detail": str(e), **extra})
                 return out.name, f"DNF time ({e})"
             res = evaluate.from_scores(Y, S, window=window)
             sgbt = model.startswith("MOA-BR-SGBT")
             _save_scores(out, S=S.astype(np.float32 if sgbt else np.float16))
-            res.update(time_s=wall, cpu_time_s=cpu, peak_rss_mb=peak, model_mb=float("nan"), **info)
-            if sgbt:
-                res["spec"] = moa_bridge.spec_for(model, seed)
+            res.update(time_s=wall, cpu_time_s=cpu, peak_rss_mb=peak, model_mb=float("nan"), **extra, **info)
             _write(out, res)
             return out.name, f"{wall:.0f} s, micro-F1 {res['overall']['micro_f1']:.3f}"
         m = models.build(model, Y.shape[1], X.shape[1], seed=seed)
         try:
-            res, S = evaluate.prequential(m, X, Y, window=window, memory_limit_mb=MEMORY_LIMIT_MB,
+            res, S = evaluate.prequential(m, X, Y, window=window, memory_limit_mb=memory_mb,
                                           time_limit_s=cpu_limit, wall_limit_s=wall_limit)
         except evaluate.MemoryBudgetExceeded as e:
             _write(out, {**base, "status": "memory_limit", "detail": str(e)})
@@ -124,7 +145,8 @@ def run_job(job, out_dir: Path, max_hours: float, infer_time_dnf: bool):
         return out.name, "ERROR\n" + traceback.format_exc()
 
 
-def run_jobs(jobs, out_dir: Path, workers: int = 4, max_hours: float = MAX_HOURS, infer_time_dnf: bool = False):
+def run_jobs(jobs, out_dir: Path, workers: int = 4, max_hours: float = MAX_HOURS, infer_time_dnf: bool = False,
+             memory_mb: float = MEMORY_LIMIT_MB):
     out_dir = Path(out_dir)
     jobs = [j for j in dict.fromkeys(jobs) if not out_path(out_dir, *j).exists()]
     for s, seed in {(j[0], j[2]) for j in jobs if j[0].startswith("moa_")}:
@@ -132,7 +154,7 @@ def run_jobs(jobs, out_dir: Path, workers: int = 4, max_hours: float = MAX_HOURS
     jobs.sort(key=lambda j: (j[2], not j[1].startswith(HEAVY)))
     print(f"{len(jobs)} runs to do in {out_dir.relative_to(ROOT) if out_dir.is_relative_to(ROOT) else out_dir}, "
           f"{workers} at a time", flush=True)
-    fn = partial(run_job, out_dir=out_dir, max_hours=max_hours, infer_time_dnf=infer_time_dnf)
+    fn = partial(run_job, out_dir=out_dir, max_hours=max_hours, infer_time_dnf=infer_time_dnf, memory_mb=memory_mb)
     with mp.Pool(workers, maxtasksperchild=1) as pool:
         for i, (name, msg) in enumerate(pool.imap_unordered(fn, jobs, chunksize=1), 1):
             print(f"[{i}/{len(jobs)}] {name}: {msg}", flush=True)
@@ -147,11 +169,12 @@ def main():
     ap.add_argument("--seeds", nargs="+", type=int, default=[1])
     ap.add_argument("--workers", type=int, default=1)
     ap.add_argument("--max-hours", type=float, default=MAX_HOURS, help="CPU-time limit per run; 0 = none")
+    ap.add_argument("--memory-mb", type=float, default=MEMORY_LIMIT_MB, help="memory limit per run in MB (default: 3000)")
     ap.add_argument("--infer-time-dnf", action="store_true",
                     help="record the other seeds of a (stream, model) pair as time DNF once one seed hits the limit")
     a = ap.parse_args()
     jobs = [(s, m, seed) for s in a.streams for m in a.models for seed in a.seeds]
-    run_jobs(jobs, Path(a.out).resolve(), a.workers, a.max_hours, a.infer_time_dnf)
+    run_jobs(jobs, Path(a.out).resolve(), a.workers, a.max_hours, a.infer_time_dnf, a.memory_mb)
 
 
 if __name__ == "__main__":

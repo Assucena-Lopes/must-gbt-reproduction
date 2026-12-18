@@ -5,7 +5,8 @@ from pathlib import Path
 
 from . import common as K
 
-PARTS = ["main", "earlier", "sgbt", "ablation", "cost", "drift", "sensitivity", "tuning", "datasets", "validation"]
+PARTS = ["main", "earlier", "sgbt", "ablation", "cost", "drift", "sensitivity", "tuning", "datasets", "validation",
+         "rules", "batch"]
 
 
 def main():
@@ -14,16 +15,23 @@ def main():
     ap.add_argument("--runs", default=str(K.RUNS), help="folder with one subfolder per round (default: records/runs)")
     ap.add_argument("--out", default=str(K.OUT), help="output folder (default: outputs)")
     ap.add_argument("--only", nargs="+", choices=PARTS, default=PARTS)
+    ap.add_argument("--workers", type=int, default=4, help="processes for the decision rules (default: 4)")
     a = ap.parse_args()
     K.set_runs(a.runs)
     K.OUT = Path(a.out).resolve()
     num = K.Numbers()
     from . import ranks
     d = all31 = order = None
-    if {"main", "sgbt", "cost", "drift"} & set(a.only):
+    if {"main", "sgbt", "cost", "drift", "earlier", "rules", "batch"} & set(a.only):
         d, all31, order = ranks.run(num)
     if "earlier" in a.only:
-        ranks.earlier_round(num)
+        ranks.earlier_round(num, d)
+    if {"rules", "batch"} & set(a.only):
+        from . import rules
+        dr = rules.collect(a.workers)
+        complete = rules.run(num, dr, order)
+        if "batch" in a.only:
+            rules.batch_run(num, dr, order, complete)
     if "sgbt" in a.only:
         from . import sgbt
         sgbt.run(num, d, order)
@@ -45,6 +53,8 @@ def main():
     if "datasets" in a.only:
         from . import tuning
         tuning.datasets(num)
+        tuning.prefix(num)
+        tuning.zero_edges(num)
     if "validation" in a.only:
         from . import validation
         validation.run(num)

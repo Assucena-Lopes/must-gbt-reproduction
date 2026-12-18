@@ -68,3 +68,61 @@ def datasets(num):
         rule = "sparse" if nz < C.SPARSE_MAX_NONZERO else "dense"
         num.add(C.DATASET_NAMES[s], f"{len(Y):,}, {d:,}, {Y.shape[1]}, {card:.2f}, {nz:.3f}, {C.regime(s)}"
                 + ("" if rule == C.regime(s) else f" (density rule gives {rule})"))
+
+
+def nonzero(X):
+    return float(X.nnz / np.prod(X.shape)) if hasattr(X, "nnz") else float((X != 0).mean())
+
+
+def fixed_order(s):
+    return s in C.TEMPORAL or s in C.TEXT or s.endswith("_ord")
+
+
+def prefix(num):
+    num.section(f"Regime on the first 200 and 1,000 instances seen by each run (cut at {C.SPARSE_MAX_NONZERO:.0%})")
+    reals = [(s, C.seeds(s)) for s in C.REALS + C.TEXT] + [(s, C.TUNE_SEEDS) for s in C.DENSE_TUNE + C.SPARSE_TUNE
+                                                            if not s.startswith("moa_")]
+    flips = []
+    for s, seeds in reals:
+        whole = nonzero(load_stream(s, 1)[0])
+        vals = []
+        for seed in ((1,) if fixed_order(s) else seeds):
+            X = load_stream(s, seed)[0]
+            vals += [nonzero(X[:p]) for p in (200, 1000)]
+        side = whole < C.SPARSE_MAX_NONZERO
+        if any((v < C.SPARSE_MAX_NONZERO) != side for v in vals):
+            flips.append(s)
+        num.add(s, f"whole {whole:.3f}, prefixes {min(vals):.3f} to {max(vals):.3f}")
+    num.add(f"Datasets ({len(reals)}) on which a prefix falls on the other side of the cut", ", ".join(flips) or "none")
+
+
+def zero_edges(num):
+    from mlstream import models
+
+    num.section("Sparse regime: features with a single bin edge at zero, and the initial predictor against BR-LR")
+    X, Y, _ = load_stream(C.SPARSE[0], 1)
+    b = models.build(C.FROZEN["sparse"], Y.shape[1], X.shape[1], seed=1).binner
+    qs = np.linspace(0, 1, b.n_bins + 1)[1:-1]
+    init = C.ABLATION_SPARSE["init only"]
+    lr_wins = []
+    for s in C.SPARSE:
+        fr = []
+        for seed in ((1,) if fixed_order(s) else C.seeds(s)):
+            Xw = load_stream(s, seed)[0][:b.warmup]
+            Xw = np.asarray(Xw.todense() if hasattr(Xw, "todense") else Xw, dtype=float)
+            E = np.quantile(Xw, qs, axis=0)
+            fr.append(float(np.mean([np.array_equal(np.unique(E[:, f]), [0.0]) for f in range(E.shape[1])])))
+        mac = {}
+        for name, order, m in (("MuSt-GBT", K.MAIN, C.FROZEN["sparse"]), ("init", K.ABLATION_SPARSE, init),
+                               ("BR-LR", K.MAIN, "BR-LR")):
+            v = []
+            for seed in C.seeds(s):
+                f = K.find(order, s, m, seed)
+                v.append(K.metrics(K.labels(s, seed), K.scores(f) >= 0.5)["macro_f1"])
+            mac[name] = float(np.mean(v))
+        if mac["BR-LR"] > mac["MuSt-GBT"] and mac["BR-LR"] > mac["init"]:
+            lr_wins.append(s)
+        num.add(s, f"single zero edge {min(fr):.0%} to {max(fr):.0%}; macro-F1 MuSt-GBT {mac['MuSt-GBT']:.3f}, "
+                   f"initial predictor alone {mac['init']:.3f}, BR-LR {mac['BR-LR']:.3f}")
+    num.add("Sparse datasets on which BR-LR beats both MuSt-GBT and the initial predictor alone",
+            f"{len(lr_wins)} of {len(C.SPARSE)}: {', '.join(lr_wins)}")

@@ -128,6 +128,22 @@ SCALE_STREAMS = [f"moa_escala_L{n}" for n in (10, 25, 50, 100, 200)]
 MEMORY_LIMIT_MB = 3000
 MAX_HOURS = 12
 
+SERVER_RATIO = 1.5246
+SERVER_MAX_HOURS = 18.3
+SERVER_MEMORY_MB = 8000
+
+BATCH_GRID = [f"XGB-w{w}-r{r}-n{n}-D{d}-lr{lr}" for w in (500, 1000, 2000) for r in (w // 4, w) for n in (50, 100)
+              for d in (3, 5) for lr in ("0.1", "0.3")]
+BATCH_DRAW_SEED = 20261211
+BATCH_SELECTED = {"dense": "XGB-w2000-r500-n100-D5-lr0.3", "sparse": "XGB-w2000-r500-n100-D5-lr0.3"}
+BATCH = "XGB"
+
+MOA_BR = {fam: {reg: f"MOA-{m}" for reg, m in SELECTED[fam].items()} for fam in ("BR-ARF", "BR-SRP", "BR-LevBag")}
+MOA_COST_SHORT = {"BR-ARF": "BR-ARF (MOA)", "BR-SRP": "BR-SRP (MOA)", "BR-LevBag": "BR-LevBag (MOA)"}
+
+CAP_RUNS = [("moa_part_abrupt_q10", 1), ("moa_part_stationary", 1), ("yeast", 2), ("scene", 2)]
+SGBT_REFERENCE = ("genbase", "MOA-BR-SGBT-s20-L0.1-M1", (101, 102))
+
 DATASET_NAMES = {
     "moa_rbf_abrupt": "RBF-abrupt", "moa_rbf_gradual": "RBF-gradual", "moa_rbf_dependency": "RBF-dependency",
     "moa_rbf_cardinality": "RBF-cardinality", "moa_rbf_recurring": "RBF-recurring",

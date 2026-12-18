@@ -5,6 +5,7 @@ import pandas as pd
 from scipy.stats import wilcoxon
 
 from experiments import config as C
+from mlstream import decision
 
 from . import common as K
 
@@ -70,7 +71,31 @@ def run(num, d, order):
         lost = [s for s in streams if diff[s] < 0]
         num.add(f"{met}: MuSt-GBT wins/ties/losses, Wilcoxon p, datasets where BR-SGBT is better",
                 f"{w}/{t}/{l_}, p = {p:.3g}, {', '.join(lost)}")
+    pcut(num, streams)
+    from . import reference
+    for line in reference.lines(reference.REF / "mac"):
+        num.add("Reference run, evaluation machine against the server", line)
     num.add("Ten methods, 31 datasets: Nemenyi CD", f"{b10['macro_f1']['cd']:.2f}")
     num.add("Ten methods: MuSt-GBT has the best mean rank on every measure",
             all(K.r2(b10[m]["rank"][K.CONTROL]) == min(K.r2(v) for v in b10[m]["rank"]) for m in K.THR))
     return ds
+
+
+def pcut(num, streams):
+    rows = []
+    for s in streams:
+        for seed in (1, 2, 3, 4) if s not in C.PERMUTED else (2, 3, 4):
+            Y = K.labels(s, seed).astype(np.int8)
+            for name, order, m in ((K.CONTROL, K.MAIN, C.model_of("sGBDT-MO", s)), (SG, [FOLDER], C.SELECTED[SG][C.regime(s)])):
+                f = K.find(order, s, m, seed)
+                rows.append({"stream": s, "seed": seed, "model": name,
+                             **K.metrics(Y, decision.cardinality_threshold(Y, K.scores(f)))})
+    d = pd.DataFrame(rows).groupby(["stream", "model"]).mean(numeric_only=True)
+    cells = []
+    for met in ("macro_f1", "micro_f1", "example_f1", "example_acc"):
+        A = d[met].unstack()
+        diff = A[K.CONTROL] - A[SG]
+        cells.append(f"{met} {int((diff > 0).sum())}/{int((diff < 0).sum())}, p = {wilcoxon(diff).pvalue:.2g}")
+    num.add(f"Cardinality threshold, {len(streams)} datasets: MuSt-GBT wins/losses, Wilcoxon p", "; ".join(cells))
+    num.add("Cardinality threshold, medical: micro-F1 of BR-SGBT / MuSt-GBT",
+            f"{d.at[('medical_ord', SG), 'micro_f1']:.3f} / {d.at[('medical_ord', K.CONTROL), 'micro_f1']:.3f}")

@@ -18,7 +18,7 @@ OUT = C.ROOT / "outputs"
 MAIN = ["rerun", "frozen", "sketch_budget", "evaluation", "review", "review_text", "reuse_scope", "reuse_large",
         "ablation"]
 EARLIER = MAIN[3:]
-ABLATION = ["rerun", "frozen", "sketch_budget", "ablation", "evaluation"]
+ABLATION = ["per_label_server", "rerun", "frozen", "sketch_budget", "ablation", "evaluation"]
 ABLATION_SPARSE = ["ablation_sparse", *MAIN]
 
 FAMILIES = [f for f in C.SELECTED if f != "BR-SGBT"]

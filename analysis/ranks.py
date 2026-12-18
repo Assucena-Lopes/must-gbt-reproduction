@@ -104,13 +104,21 @@ ABBR = [r"\must{}", "SAMP", "ARkNN", "BELS", "ARF", "MLHAT", "SRP", "LB", "LR"]
 BREAK_AFTER = {C.PART[-1], C.PERMUTED[-1], C.TEMPORAL[-1]}
 
 
-def per_dataset_table(d, met, low):
+def best_trivial(d, met, low):
+    allt = K.per_dataset(d, "cut", met, C.STREAMS, models=["trivial"] + [f"trivial:{t}" for t in K.TRIVIAL_SETS])
+    return allt.min(axis=1) if low else allt.max(axis=1), allt
+
+
+def per_dataset_table(d, met, low, trivial=False):
     A = K.per_dataset(d, "cut", met, C.STREAMS)
+    T = best_trivial(d, met, low)[0] if trivial else None
     x = K.used(d, "cut", C.STREAMS)
     x = x[x.model.isin(K.ORDER)]
     sd = x.groupby(["stream", "model"])[met].std(ddof=1).unstack().reindex_like(A)
     nd = x.groupby(["stream", "model"]).status.agg(lambda v: f"{v.notna().sum()}/{len(v)}").unstack()
-    lines = [r"\begin{tabular}{@{}l" + "r" * 9 + "@{}}", r"\toprule", "Dataset & " + " & ".join(ABBR) + r" \\", r"\midrule"]
+    head = ABBR + (["Triv."] if trivial else [])
+    lines = [r"\begin{tabular}{@{}l" + "r" * len(head) + "@{}}", r"\toprule", "Dataset & " + " & ".join(head) + r" \\",
+             r"\midrule"]
     for s, row in A.iterrows():
         best = row.min() if low else row.max()
         cells = []
@@ -120,6 +128,8 @@ def per_dataset_table(d, met, low):
                 continue
             txt = f"{v:.3f}"
             cells.append((r"\textbf{" + txt + "}" if v == best else txt) + r"\sd{" + f"{sd.at[s, m]:.3f}"[1:] + "}")
+        if trivial:
+            cells.append(f"{T[s]:.3f}")
         lines.append(C.DATASET_NAMES[s] + " & " + " & ".join(cells) + r" \\")
         if s in BREAK_AFTER:
             lines.append(r"\midrule")
@@ -135,9 +145,50 @@ def beats(A, ref, low):
 def trivial_counts(d, met, low):
     A = K.per_dataset(d, "cut", met, C.STREAMS)
     T = K.per_dataset(d, "cut", met, C.STREAMS, models=["trivial"])["trivial"]
-    allt = K.per_dataset(d, "cut", met, C.STREAMS, models=["trivial"] + [f"trivial:{t}" for t in K.TRIVIAL_SETS])
-    best = allt.min(axis=1) if low else allt.max(axis=1)
+    best = best_trivial(d, met, low)[0]
     return beats(A, T, low).sum(), beats(A, best, low).sum()
+
+
+def trivial_numbers(num, d, all31):
+    A = K.per_dataset(d, "cut", "macro_f1", C.STREAMS)
+    best, allt = best_trivial(d, "macro_f1", False)
+    which = allt.apply(lambda r: " = ".join(c.replace("trivial:", "") for c in r.index if r[c] == r.max()), axis=1)
+    num.add("macro_f1: best trivial predictor per dataset (datasets)",
+            ", ".join(f"{w} {n}" for w, n in which.value_counts().items())
+            + "; " + ", ".join(f"{s} {w}" for s, w in which.items() if w != which.value_counts().index[0]))
+    none = [s for s in C.STREAMS if not beats(A.loc[[s]], best.loc[[s]], False).any(axis=None)]
+    num.add("macro_f1: datasets on which no method beats the best trivial predictor", f"{len(none)}: {', '.join(none)}")
+    top = A.max(axis=1)
+    won = [s for s in C.STREAMS if A.at[s, K.CONTROL] == top[s]]
+    num.add("macro_f1: datasets on which MuSt-GBT has the best value (synthetic, real); of them, above the best trivial",
+            f"{len(won)} ({sum(s in C.RBF + C.PART for s in won)}, {sum(s not in C.RBF + C.PART for s in won)}); "
+            f"{sum(A.at[s, K.CONTROL] > best[s] for s in won)}")
+    num.add("Part streams, mean macro-F1: predicting all labels / MuSt-GBT",
+            f"{allt.loc[C.PART, 'trivial:all'].mean():.3f} / {A.loc[C.PART, K.CONTROL].mean():.3f}")
+
+
+def unit_numbers(num, d, complete):
+    rk = matrices(d, "ranking", K.RANK, complete)
+    for met in K.RANK:
+        b = K.compare(rk[met], K.RANK[met])
+        num.add(f"{len(complete)} complete datasets, {met}: mean ranks",
+                ", ".join(f"{m} {b['rank'][m]:.2f} ({b['marks'][m]})" for m in K.ORDER))
+    cuts = {"11 units": {m: families(A.loc[complete]) for m, A in matrices(d, "cut", K.THR).items()},
+            f"{len(C.REALS + C.TEXT)} real datasets": matrices(d, "cut", K.THR, C.REALS + C.TEXT)}
+    for name, As in cuts.items():
+        for met, low in K.THR.items():
+            A = As[met]
+            b = K.compare(A, low)
+            r = b["rank"]
+            pos = int((r < r[K.CONTROL]).sum()) + 1
+            lr = A[[K.CONTROL, "BR-LR"]].dropna()
+            dl = (lr["BR-LR"] - lr[K.CONTROL]) if low else (lr[K.CONTROL] - lr["BR-LR"])
+            num.add(f"{name} ({len(A)}), {met}: MuSt-GBT rank (position), Friedman p, significantly better than, "
+                    f"against BR-LR wins/losses (Holm p)",
+                    f"{r[K.CONTROL]:.2f} ({pos}), {b['friedman']:.2g}, "
+                    f"{[m for m, v in b['marks'].items() if v == '+']}, {int((dl > 0).sum())}/{int((dl < 0).sum())} "
+                    f"({b['holm']['BR-LR']:.3g}); ahead: "
+                    + ", ".join(f"{m} {r[m]:.2f}" for m in r.index if r[m] < r[K.CONTROL]))
 
 
 def cd_plot(ranks, cd, path):
@@ -209,7 +260,7 @@ def run(num, d=None):
     K.write_table("tab_app_groups_ham.tex", group_table(by_group, ["hamming_loss"], ["Hamming loss"], order))
     for met, fname in (("macro_f1", "tab_app_macro.tex"), ("micro_f1", "tab_app_micro.tex"),
                        ("hamming_loss", "tab_app_hamming.tex")):
-        K.write_table(fname, per_dataset_table(d, met, K.THR[met]))
+        K.write_table(fname, per_dataset_table(d, met, K.THR[met], met == "macro_f1"))
     for met, tag in (("macro_f1", "macro"), ("micro_f1", "micro")):
         b = all31[met]
         cd_plot(b["rank"], b["cd"], K.OUT / "figures" / f"fig_cd_cut_{tag}.pdf")
@@ -251,10 +302,12 @@ def run(num, d=None):
         prior, best = trivial_counts(d, met, False)
         num.add(f"{met}: datasets on which each method beats the trivial prior (the best of five trivial predictors)",
                 ", ".join(f"{m} {prior[m]} ({best[m]})" for m in order))
+    trivial_numbers(num, d, all31)
+    unit_numbers(num, d, complete)
     return d, all31, order
 
 
-def earlier_round(num):
+def earlier_round(num, now=None):
     sel = {**C.SELECTED, "sGBDT-MO": {"dense": C.EARLIER_DENSE, "sparse": C.FROZEN["sparse"]}}
     d = collect(K.EARLIER, sel)
     b = K.rank_block(matrices(d, "cut", K.THR), K.THR)
@@ -262,3 +315,57 @@ def earlier_round(num):
     for met in ("macro_f1", "micro_f1"):
         r = b[met]["rank"].sort_values()
         num.add(f"{met}: MuSt-GBT mean rank (position)", f"{r[K.CONTROL]:.2f} ({list(r.index).index(K.CONTROL) + 1})")
+    if now is None:
+        return
+    diff = set()
+    for rule, meas in (("cut", K.THR), ("ranking", K.RANK)):
+        for met in meas:
+            a = K.per_dataset(d, rule, met, C.STREAMS, [K.CONTROL])[K.CONTROL]
+            c = K.per_dataset(now, rule, met, C.STREAMS, [K.CONTROL])[K.CONTROL]
+            diff |= set((a - c).abs()[lambda x: x >= 1e-12].index)
+    labels = {s: K.labels(s, C.seeds(s)[0]).shape[1] for s in diff}
+    num.add("Datasets on which the two versions give the same values on the seven measures", len(C.STREAMS) - len(diff))
+    num.add("Datasets on which they differ (labels; regime)",
+            ", ".join(f"{s} ({labels[s]}; {C.regime(s)})" for s in C.STREAMS if s in diff))
+    same = [s for s in C.STREAMS if s not in diff]
+    aff = [s for s in C.STREAMS if s in diff]
+    meas = {**K.THR, **K.RANK}
+    rule = {met: "cut" if met in K.THR else "ranking" for met in meas}
+    b = {met: K.compare(K.per_dataset(now, rule[met], met, same), low) for met, low in meas.items()}
+    num.add(f"On the {len(same)} datasets where they agree: MuSt-GBT mean rank (position)",
+            ", ".join(f"{met} {b[met]['rank'][K.CONTROL]:.2f} ({int((b[met]['rank'] < b[met]['rank'][K.CONTROL]).sum()) + 1})"
+                      for met in meas))
+    num.add(f"On the {len(same)} datasets, macro-F1: methods to which MuSt-GBT is significantly better (of 8)",
+            sum(v == "+" for v in b["macro_f1"]["marks"].values()))
+    mixed = pd.concat([now[now.model != K.CONTROL], d[d.model == K.CONTROL]])
+    rk = {v: {met: K.compare(K.per_dataset(x, rule[met], met, aff), low)["rank"][K.CONTROL] for met, low in meas.items()}
+          for v, x in (("first", mixed), ("budget", now))}
+    num.add(f"On the {len(aff)} datasets where they differ (other methods from the frozen round): MuSt-GBT mean rank, "
+            "sketch from the first instance / memory budget",
+            ", ".join(f"{met} {rk['first'][met]:.2f}/{rk['budget'][met]:.2f}" for met in meas))
+    num.add("Largest difference of these mean ranks in Hamming loss, ranking loss and average precision",
+            f"{max(abs(rk['first'][m] - rk['budget'][m]) for m in ('hamming_loss', 'ranking_loss', 'avg_precision')):.2f}")
+    sketch_table(d, now, aff, labels)
+    num.add("Memory budget: mean instance of the switch to the sketch (runs that switched of runs; share of the stream after it)", "")
+    for s in aff:
+        rs = [K.read(f) for seed in C.seeds(s) for f in [K.find(K.MAIN, s, C.model_of("sGBDT-MO", s), seed)] if f is not None]
+        x = [r["sketch_switched_at"] for r in rs if r.get("sketch_switched_at") is not None]
+        num.add(f"  {s}", "never" if not x else
+                f"{np.mean(x):,.0f} ({len(x)} of {len(rs)}; {1 - np.mean(x) / rs[0]['n']:.0%})")
+
+
+def sketch_table(d, now, aff, labels):
+    cols = ["macro_f1", "micro_f1", "hamming_loss", "avg_precision"]
+    v = {(name_, met): K.per_dataset(x, "ranking" if met in K.RANK else "cut", met, aff, [K.CONTROL])[K.CONTROL]
+         for name_, x in (("first", d), ("budget", now)) for met in cols}
+    lines = [r"\begin{tabular}{@{}lrrrrrrrrr@{}}", r"\toprule",
+             r" & & \multicolumn{2}{c}{ma-F1} & \multicolumn{2}{c}{mi-F1} & \multicolumn{2}{c}{Ham.} & \multicolumn{2}{c}{AP} \\",
+             r"\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}\cmidrule(lr){9-10}",
+             r"Dataset & $L$ & first & budget & first & budget & first & budget & first & budget \\", r"\midrule"]
+    for s in aff:
+        cells = [f"{v[name_, met][s]:.3f}" for met in cols for name_ in ("first", "budget")]
+        lines.append(f"{C.DATASET_NAMES[s]} & {labels[s]} & " + " & ".join(cells) + r" \\")
+        if s == C.PART[-1]:
+            lines.append(r"\midrule")
+    lines += [r"\botrule", r"\end{tabular}"]
+    K.write_table("tab_app_sketch.tex", "\n".join(lines))

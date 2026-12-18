@@ -31,7 +31,7 @@ fetch ARkNN https://github.com/canoalberto/ARkNN.git 5c630af02464853ea9da11567a2
 rm -rf build/classes
 mkdir -p build/classes
 javac -nowarn -cp "external/$MOA/lib/*" -d build/classes \
-  java/bridge/MOAMultiLabelRunner.java \
+  java/bridge/MOAMultiLabelRunner.java java/bridge/MOABRRawRunner.java java/bridge/RawVoteScore.java \
   external/MLSAMPkNN/src/main/java/moa/classifiers/multilabel/MLSAMPkNN.java \
   external/ARkNN/src/main/java/moa/classifiers/multilabel/ARkNN.java \
   external/ARkNN/src/main/java/moa/classifiers/multilabel/VectorOperators.java

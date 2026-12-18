@@ -9,7 +9,9 @@ from . import common as K
 
 FAMS = [f for f in C.SELECTED if f not in ("BR-LR", "BR-SGBT")] + ["BR-LR", "BR-SGBT"]
 ONE_RUN_MEDIAMILL = {"BR-ARF", "BR-SRP", "BR-LevBag", "BR-SGBT"}
-COST_ROWS = ["MuSt-GBT", "BR-LR", "ML-BELS", "ARkNN", "MLSAMPkNN", "MLHAT", "BR-ARF", "BR-LevBag", "BR-SRP", "BR-SGBT"]
+MOA_ROWS = {C.MOA_COST_SHORT[f]: f for f in ("BR-ARF", "BR-LevBag", "BR-SRP")}
+COST_ROWS = ["MuSt-GBT", "BR-LR", "ML-BELS", "ARkNN", "MLSAMPkNN", "MLHAT", "BR-ARF", "BR-LevBag", "BR-SRP", *MOA_ROWS,
+             "BR-SGBT"]
 BLUE, ORANGE, GREY, GREY2 = "#257de0", "#f47230", "#6f6e6a", "#a3a29c"
 INK, INK2, GRID, AXIS = "#191919", "#52514e", "#e6e5df", "#b9b8b0"
 BR = {"BR-ARF", "BR-SRP", "BR-LevBag", "BR-SGBT"}
@@ -23,14 +25,20 @@ def mem(r):
     return r.get("peak_footprint_mb") or r.get("peak_rss_mb")
 
 
-def runs(stream, fam, seed):
-    m = C.SELECTED[fam][C.regime(stream)]
+def runs(stream, fam, seed, moa=False):
+    m = (C.MOA_BR if moa else C.SELECTED)[fam][C.regime(stream)]
     out = []
     for rep in C.COST_REPS:
-        f = K.find([f"cost_r{rep}"], stream, m, seed)
+        f = K.find([f"{'moa_' if moa else ''}cost_r{rep}"], stream, m, seed)
         if f is not None:
             out.append(K.read(f))
     return out
+
+
+def row_runs(stream, row, seed):
+    if row in MOA_ROWS:
+        return runs(stream, MOA_ROWS[row], seed, moa=True)
+    return runs(stream, next(f for f in FAMS if short(f) == row), seed)
 
 
 def rounded(x, dec=0):
@@ -42,22 +50,33 @@ def fsec(x):
 
 
 def cost_cells():
-    cpu, ratio, peak = {}, {}, {}
+    cpu, ratio, peak, rss = {}, {}, {}, {}
     for s, seed in C.COST_STREAMS:
-        rows = {fam: runs(s, fam, seed) for fam in FAMS}
-        ours = [r["cpu_time_s"] for r in rows["sGBDT-MO"] if not r.get("status")]
-        ref = float(np.median(ours))
-        for fam in FAMS:
-            rs = rows[fam]
+        rows = {m: row_runs(s, m, seed) for m in COST_ROWS}
+        ref = float(np.median([r["cpu_time_s"] for r in rows[K.CONTROL] if not r.get("status")]))
+        for m in COST_ROWS:
+            rs = rows[m]
             if not rs or rs[0].get("status"):
-                cpu[short(fam), s] = None
+                cpu[m, s] = None
                 continue
             c = [r["cpu_time_s"] for r in rs]
             med = float(np.median(c))
-            cpu[short(fam), s] = (rounded(med), len(c) == 1)
-            ratio[short(fam), s] = rounded(med / ref, 2)
-            peak[short(fam), s] = rounded(float(np.median([mem(r) for r in rs])))
-    return cpu, ratio, peak
+            cpu[m, s] = (rounded(med), len(c) == 1)
+            ratio[m, s] = rounded(med / ref, 2)
+            peak[m, s] = rounded(float(np.median([mem(r) for r in rs])))
+            rss[m] = rss.get(m, True) and all(not r.get("peak_footprint_mb") for r in rs)
+    return cpu, ratio, peak, rss
+
+
+def moa_ratios():
+    out = {}
+    for row, fam in MOA_ROWS.items():
+        rs = []
+        for s, seed in C.COST_STREAMS:
+            a, b = runs(s, fam, seed, moa=True), runs(s, "sGBDT-MO", seed)
+            rs.append(np.median([r["cpu_time_s"] for r in a]) / np.median([r["cpu_time_s"] for r in b]))
+        out[row] = (float(f"{K.geomean(rs):.3g}"), rs)
+    return out
 
 
 def cost_ratios():
@@ -73,15 +92,16 @@ def cost_ratios():
     return out
 
 
-def cost_table(cpu, ratio, peak, qc):
+def cost_table(cpu, ratio, peak, rss, qc):
     names = [s for s, _ in C.COST_STREAMS]
+    single = r"\textsuperscript{a}"
     lines = [r"\begin{tabular}{@{}lrrrrrrr@{}}", r"\toprule",
              r"Method & yeast & scene & RBF-abr. & Part-abr. & TMC2007 & mediamill & Ratio \\", r"\midrule"]
     for m in COST_ROWS:
         row = []
         for s in names:
             v = cpu[m, s]
-            sup = r"\textsuperscript{a}" if v and v[1] and m.startswith("BR-") and s == "mediamill" else ""
+            sup = single if v and v[1] and m.startswith("BR-") and s == "mediamill" else ""
             row.append("--" if v is None else fsec(v[0]) + sup)
         if m == "BR-SGBT":
             rt = f"{K.geomean(ratio[m, s] for s in names if cpu[m, s] is not None):.0f}" + r"\textsuperscript{b}"
@@ -91,8 +111,12 @@ def cost_table(cpu, ratio, peak, qc):
             g = qc[m][0]
             rt = f"{g:.3f}" if g < 1 else f"{g:.1f}" if g < 10 else f"{g:.0f}"
         lines.append(K.name(m) + " & " + " & ".join(row) + f" & {rt}" + r" \\")
-    lines += [r"\midrule", r"\must{}, peak memory (MB) & " + " & ".join(f"{peak[K.CONTROL, s]:,.0f}" for s in names) + r" & \\",
-              r"\botrule", r"\end{tabular}"]
+    lines += [r"\midrule", r"\multicolumn{8}{@{}l}{Peak memory (MB)} \\", r"\midrule"]
+    for m in COST_ROWS:
+        cells = ["--" if cpu[m, s] is None else f"{peak[m, s]:,.0f}" + (single if cpu[m, s][1] and m.startswith("BR-")
+                                                                       and s == "mediamill" else "") for s in names]
+        lines.append(K.name(m) + (r"\textsuperscript{r}" if rss.get(m) else "") + " & " + " & ".join(cells) + r" & \\")
+    lines += [r"\botrule", r"\end{tabular}"]
     return "\n".join(lines)
 
 
@@ -227,12 +251,14 @@ def figure(rank, qc, Ls, data):
 
 
 def run(num, all31):
-    cpu, ratio, peak = cost_cells()
+    cpu, ratio, peak, rss = cost_cells()
     qc = cost_ratios()
-    K.write_table("tab_cost.tex", cost_table(cpu, ratio, peak, qc))
+    mq = moa_ratios()
+    K.write_table("tab_cost.tex", cost_table(cpu, ratio, peak, rss, {**qc, **mq}))
     rank = {m: K.r2(all31["macro_f1"]["rank"][m]) for m in K.ORDER}
     Ls, data, triv = scaling()
     figure(rank, qc, Ls, data)
+    quality_figure(all31, qc)
 
     num.section("Cost, isolated runs (median of the repetitions)")
     num.add("Geometric mean of the CPU ratio to MuSt-GBT (datasets used)",
@@ -250,6 +276,9 @@ def run(num, all31):
     for m in ("MLHAT", "ML-BELS", "ARkNN"):
         num.add(f"MuSt-GBT peak memory above {m} on every cost dataset",
                 all(peak[K.CONTROL, s] > peak[m, s] for s in names if (m, s) in peak))
+    moa_numbers(num, mq, qc)
+    dnf_numbers(num)
+    cap_numbers(num)
 
     num.section("Scaling with the number of labels")
     for fam in FAMS:
@@ -267,3 +296,139 @@ def run(num, all31):
     for s, L in zip(C.SCALE_STREAMS, Ls):
         num.add(f"L={L}: best trivial macro-F1 (0.5 threshold)", f"{triv[s]['macro_f1'][0]:.3f} ({triv[s]['macro_f1'][1]})")
     return qc
+
+
+def moa_numbers(num, mq, qc):
+    num.section("BR ensembles in MOA (cost reference)")
+    names = [s for s, _ in C.COST_STREAMS]
+    num.add("Geometric mean of the CPU ratio to MuSt-GBT", ", ".join(f"{m} {v[0]:.3g}" for m, v in mq.items()))
+    pairs = [(m, s, r) for m, v in mq.items() for s, r in zip(names, v[1])]
+    num.add("Pairs of ensemble and dataset in which MuSt-GBT uses less CPU time",
+            f"{sum(r > 1 for _, _, r in pairs)} of {len(pairs)}; exceptions: "
+            + ", ".join(f"{m} on {s} ({r:.1f})" for m, s, r in pairs if r <= 1))
+    num.add("River ratio / MOA ratio", ", ".join(f"{f} {qc[f][0] / mq[m][0]:.1f}" for m, f in MOA_ROWS.items()))
+    rs = [r for m, f in MOA_ROWS.items() for s, seed in C.COST_STREAMS for r in runs(s, f, seed, moa=True)]
+    top = max(rs, key=lambda r: r["peak_rss_mb"])
+    num.add("Largest resident set size, MB (dataset); largest heap in use, MB",
+            f"{top['peak_rss_mb']:,.0f} ({top['stream']}); {max(r['heap_used_peak_mb'] for r in rs):,.0f}")
+    num.add("Datasets with a resident set size above 2,900 MB",
+            ", ".join(sorted({r["stream"] for r in rs if r["peak_rss_mb"] > 2900})))
+    qual = []
+    for s, seed in C.COST_STREAMS:
+        mu = runs(s, "sGBDT-MO", seed)[0]["overall"]
+        for m, f in MOA_ROWS.items():
+            q = runs(s, f, seed, moa=True)[0]["cut"]
+            qual.append((m, s, mu["macro_f1"] > q["macro_f1"], mu["micro_f1"] > q["micro_f1"]))
+    num.add("Pairs of MOA ensemble and cost dataset (repetition 1) in which MuSt-GBT has a higher macro-F1",
+            f"{sum(a for _, _, a, _ in qual)} of {len(qual)}")
+    num.add("Pairs in which MuSt-GBT has a higher micro-F1; exceptions",
+            f"{sum(b for _, _, _, b in qual)} of {len(qual)}; " + ", ".join(f"{m} on {s}" for m, s, _, b in qual if not b))
+    tune = {}
+    for f in sorted((K.RUNS / "moa_tuning").glob("*.json")):
+        r = K.read(f)
+        a = K.read(K.RUNS / "tuning" / f"{r['stream']}__{r['model'][4:]}__s{r['seed']}.json")
+        tune.setdefault((f"BR-{r['model'].split('-')[2]}", r["stream"]), []).append((r.get("cut"), a.get("overall"), a.get("status")))
+    fams = sorted({f for f, _ in tune}, key=["BR-ARF", "BR-SRP", "BR-LevBag"].index)
+    for reg in ("dense", "sparse"):
+        cells = []
+        for fam in fams:
+            d = [np.mean([m["macro_f1"] for m, _, _ in v]) - np.mean([o["macro_f1"] for _, o, _ in v])
+                 for (f, s), v in tune.items() if f == fam and s in C.TUNE[reg] and all(m and o for m, o, _ in v)]
+            cells.append(f"{fam} {np.mean(d):+.3f} ({len(d)} streams)")
+        num.add(f"Tuning streams, {reg}: mean over streams of the macro-F1 of the MOA version minus the River version "
+                "(per stream, mean over the two seeds; streams where both finish)", ", ".join(cells))
+    num.add("Tuning streams on which only the MOA version finishes (River status)",
+            ", ".join(f"{f} on {s} ({v[0][2]})" for (f, s), v in sorted(tune.items(), key=lambda x: (fams.index(x[0][0]), x[0][1]))
+                      if all(m for m, _, _ in v) and not any(o for _, o, _ in v)))
+
+
+def dnf_numbers(num):
+    import re
+
+    num.section("Runs that did not finish in the main evaluation")
+    rows = []
+    for s in C.STREAMS:
+        for fam in K.FAMILIES:
+            for seed in C.seeds(s):
+                f = K.find(K.MAIN, s, C.model_of(fam, s), seed)
+                if f is not None:
+                    r = K.read(f)
+                    rows.append((s, fam, seed, r.get("status"), r.get("detail", ""), f.parent.name))
+    for fam in K.FAMILIES:
+        st = sorted({(s, x) for s, f, _, x, _, _ in rows if f == fam and x})
+        if st:
+            num.add(f"{short(fam)}: datasets with a DNF (reason)", ", ".join(f"{s} ({x})" for s, x in st))
+    sparse = all(C.regime(s) == "sparse" for s, _, _, x, _, _ in rows if x)
+    num.add("All datasets with a DNF are sparse", sparse)
+    at = [(int(m.group(1)), s, fam, seed) for s, fam, seed, x, d, _ in rows if x == "memory_limit" and fam in BR
+          for m in [re.search(r"instance (\d+)", d)] if m]
+    late = [a for a in at if a[0] > 1400]
+    num.add("BR ensembles of trees: largest instance of a memory DNF within 1,400, and the later ones",
+            f"{max(a[0] for a in at if a[0] <= 1400):,}; " + ", ".join(f"{fam} {s} seed {seed} at {i:,}" for i, s, fam, seed in late))
+    num.add("Runs repeated alone after a time DNF (folder rerun)",
+            ", ".join(f"{short(fam)} {s} seed {seed}" for s, fam, seed, x, _, folder in rows if folder == "rerun" and not x))
+    sg = []
+    for s in C.STREAMS:
+        for seed in (1, 2, 3, 4):
+            f = K.find(["sgbt_evaluation"], s, C.model_of("BR-SGBT", s), seed)
+            if f is not None and K.read(f).get("status"):
+                sg.append((s, K.read(f)["status"]))
+    num.add("BR-SGBT: datasets with a DNF, reasons", f"{len({s for s, _ in sg})}, {sorted({x for _, x in sg})}")
+
+
+def cap_numbers(num):
+    num.section("BR ensembles in River without the cap per tree")
+    for s, seed in C.CAP_RUNS:
+        cells = []
+        for fam in ("BR-ARF", "BR-SRP", "BR-LevBag"):
+            m = C.SELECTED[fam]["dense"]
+            f = K.find(["cap"], s, m + "-nocap", seed)
+            r = K.read(f)
+            if r.get("status"):
+                cells.append(f"{fam} DNF ({r['status']})")
+                continue
+            g = K.find(K.MAIN, s, m, seed)
+            Y = K.labels(s, seed)
+            a, b = K.metrics(Y, K.scores(f) >= 0.5), K.metrics(Y, K.scores(g) >= 0.5)
+            cells.append(f"{fam} micro-F1 change {a['micro_f1'] - b['micro_f1']:+.3f}")
+        num.add(f"{s} seed {seed}", ", ".join(cells))
+
+
+def quality_figure(all31, qc):
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    surface, ink, ink2, muted, grid, axis = "#fcfcfb", "#0b0b0b", "#52514e", "#898781", "#e1e0d9", "#c3c2b7"
+    ours, brc, other = "#2a78d6", "#eb6834", "#898781"
+    plt.rcParams.update({"font.family": "Helvetica", "font.size": 9, "axes.edgecolor": axis, "axes.labelcolor": ink2,
+                         "xtick.color": muted, "ytick.color": muted, "text.color": ink})
+    fig, axes = plt.subplots(1, 2, figsize=(10.5, 3.6), sharex=True, facecolor=surface, gridspec_kw={"wspace": 0.28})
+    below = {"macro_f1": set(), "micro_f1": {"BR-LevBag"}}
+    for ax, met, title in zip(axes, ("micro_f1", "macro_f1"), ("Micro-F1", "Macro-F1")):
+        ax.set_facecolor(surface)
+        ax.axvline(1, color=grid, lw=1, zorder=0)
+        for m in K.ORDER:
+            x, y = qc[m][0], all31[met]["rank"][m]
+            c = ours if m == K.CONTROL else brc if m in BR else other
+            ax.scatter([x], [y], s=46 if m == K.CONTROL else 30, color=c, edgecolor=surface, linewidth=1.5, zorder=3)
+            ax.annotate(m, (x, y), xytext=(6, -11 if m in below[met] else 3), textcoords="offset points", fontsize=8,
+                        color=ink if m == K.CONTROL else ink2, fontweight="bold" if m == K.CONTROL else "normal")
+        ax.set_xscale("log")
+        ax.set_xlim(0.008, 200)
+        ticks = [0.01, 0.1, 1, 10, 100]
+        ax.set_xticks(ticks)
+        ax.set_xticklabels([f"{t:g}×" for t in ticks])
+        ax.minorticks_off()
+        ax.invert_yaxis()
+        ax.set_title(f"{title} (0.5 threshold, {len(C.STREAMS)} datasets)", fontsize=9, color=ink2, loc="left")
+        ax.set_xlabel("CPU time relative to MuSt-GBT (×, log scale; isolated runs, median of 3)")
+        ax.grid(True, axis="y", color=grid, lw=0.6)
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(False)
+    axes[0].set_ylabel("Mean rank (lower is better)")
+    p = K.OUT / "figures" / "fig_quality_cost.pdf"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(p, dpi=300, bbox_inches="tight", pad_inches=0.02, facecolor=surface)
+    plt.close(fig)
+    print("wrote", p.relative_to(C.ROOT) if p.is_relative_to(C.ROOT) else p, flush=True)
