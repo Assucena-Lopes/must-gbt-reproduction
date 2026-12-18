@@ -1,0 +1,1 @@
+{"stream": "moa_part_stationary", "model": "BR-ARF-l6-g200-f0.6-nocap", "seed": 1, "status": "memory_limit", "detail": "peak memory above 3000 MB at instance 10900"}

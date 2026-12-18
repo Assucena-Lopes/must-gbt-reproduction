@@ -1,0 +1,1 @@
+{"stream": "moa_part_stationary", "model": "BR-SRP-l6-s0.6-g50-nocap", "seed": 1, "status": "memory_limit", "detail": "peak memory above 3000 MB at instance 5500"}
