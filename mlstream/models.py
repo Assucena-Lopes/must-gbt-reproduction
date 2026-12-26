@@ -85,8 +85,10 @@ class OnlineLR:
     def learn_vec(self, v, y):
         self._update(v, y, 1 / (1 + np.exp(-(v @ self.W + self.b))))
 
-    def _update(self, v, y, p):
+    def _update(self, v, y, p, mask=None):
         g = p - np.asarray(y, dtype=float)
+        if mask is not None:
+            g = np.where(mask, g, 0.0)
         nz = np.flatnonzero(v)
         gw = np.outer(v[nz], g)
         self.G[nz] += gw ** 2

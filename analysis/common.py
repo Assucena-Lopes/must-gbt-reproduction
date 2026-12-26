@@ -14,7 +14,7 @@ from mlstream.streams import load_labels
 RUNS = C.RECORDS / "runs"
 OUT = C.ROOT / "outputs"
 
-MAIN = ["rerun", "frozen", "sketch_budget", "evaluation", "review", "review_text", "reuse_scope", "reuse_large",
+MAIN = ["rerun", "frozen", "sketch_budget", "evaluation", "review", "reuse_scope", "reuse_large",
         "ablation"]
 EARLIER = MAIN[3:]
 ABLATION = ["per_label_server", "rerun", "frozen", "sketch_budget", "ablation", "evaluation"]

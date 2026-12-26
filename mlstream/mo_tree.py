@@ -307,40 +307,44 @@ class StreamingGBDTMO:
     def predict_proba(self, x):
         return _sigmoid(self.raw(x))
 
-    def learn(self, x, y):
+    def learn(self, x, y, mask=None):
         y = np.asarray(y, dtype=float)
+        m = np.ones(self.L, dtype=bool) if mask is None else np.asarray(mask, dtype=bool)
+        if not m.any():
+            return
         v, xb = self._vec(x)
         binned = self.binner.ready
         self.binner.observe(v)
-        self.ps = self.prior_decay * self.ps + y
-        self.pw = self.prior_decay * self.pw + 1.0
+        self.ps = np.where(m, self.prior_decay * self.ps + y, self.ps)
+        self.pw = np.where(m, self.prior_decay * self.pw + 1.0, self.pw)
         F = self._start(v)
         if self.init == "nb" and self.init_platt:
             z, ok = self._nb_logit(v)
+            u = m & ok
             q = _sigmoid(self.pa * z + self.pb)
-            self.pa = np.where(ok, self.pa - 0.01 * (q - y) * z, self.pa)
-            self.pb = np.where(ok, self.pb - 0.01 * (q - y), self.pb)
+            self.pa = np.where(u, self.pa - 0.01 * (q - y) * z, self.pa)
+            self.pb = np.where(u, self.pb - 0.01 * (q - y), self.pb)
         if self.init == "stack":
             z, ok = self._nb_logit(v)
             zn = np.where(ok, z, 0.0)
             zl = v @ self.linear.W + self.linear.b
             q = _sigmoid(np.clip(self.sa * zn + self.sc * zl + self.sb, -self.init_clip, self.init_clip))
-            r = q - y
+            r = np.where(m, q - y, 0.0)
             self.sa -= 0.01 * r * zn
             self.sc -= 0.01 * r * zl
             self.sb -= 0.01 * r
-            self.linear.learn_vec(v, y)
+            self.linear.learn_vec(v, y) if mask is None else self.linear._update(v, y, 1 / (1 + np.exp(-zl)), m)
         if self.init in ("nb", "stack"):
             self.nb.W *= self.prior_decay
             self.nb.S *= self.prior_decay
             self.nb.Q *= self.prior_decay
-            self.nb.update(v, y, np.ones(self.L))
+            self.nb.update(v, y, m.astype(float))
         bag_sum = 0.0
         for t in self.trees:
             out = t.predict(xb)
             p = _sigmoid(F)
-            g = p - y
-            h = np.maximum(p * (1 - p), 1e-6)
+            g = np.where(m, p - y, 0.0)
+            h = np.where(m, np.maximum(p * (1 - p), 1e-6), 0.0)
             if self.combine == "bag":
                 k = int(self.rng.poisson(1.0))
                 if k:
@@ -368,6 +372,7 @@ class BRStreamingGBDT:
     def predict_proba(self, x):
         return np.array([m.predict_proba(x)[0] for m in self.models])
 
-    def learn(self, x, y):
+    def learn(self, x, y, mask=None):
         for j, m in enumerate(self.models):
-            m.learn(x, y[j:j + 1])
+            if mask is None or mask[j]:
+                m.learn(x, y[j:j + 1])

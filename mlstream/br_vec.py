@@ -128,7 +128,9 @@ class BRVecGBDT:
     def predict_proba(self, x):
         return _sigmoid(self.raw(x))
 
-    def learn(self, x, y):
+    def learn(self, x, y, mask=None):
+        if mask is not None and not np.all(mask):
+            raise NotImplementedError("BRVecGBDT learns full label vectors only")
         y = np.asarray(y, dtype=float)
         v, xb = self._vec(x)
         binned = self.binner.ready

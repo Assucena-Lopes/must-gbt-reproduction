@@ -30,7 +30,7 @@ This repository contains the implementation of MuSt-GBT, the integrations of the
 - macOS or Linux with bash, curl, unzip and git 2.27 or later.
 - Python 3.11 and the packages in `requirements.txt` (XGBoost is used only by the batch reference).
 - A Java Development Kit (`javac` and `java`).
-- About 2.3 GB of disk for the repository, the external code and the real datasets, 0.5 GB for the Python environment and 0.9 GB for the synthetic streams, which are generated only when runs are made.
+- About 6.7 GB of disk for a clone of the repository (3.3 GB of files and 3.1 GB of git history; `git clone --depth 1` skips the history), the external code and the real datasets, 0.5 GB for the Python environment and 0.9 GB for the synthetic streams, which are generated only when runs are made.
 
 The records were produced with Python 3.11.9, OpenJDK 24.0.2 (Temurin) and MOA 2024.07.0.
 
@@ -226,7 +226,7 @@ The runs of the selected configurations were made in several rounds, kept in sep
 | `frozen` | MuSt-GBT with the final configurations and the dense ablation variants with the sketch budget |
 | `sketch_budget` | Configurations with the sketch budget in the dense regime and without sketch in the sparse regime |
 | `evaluation` | Main evaluation of the compared methods with the tuned configurations; first round of MuSt-GBT |
-| `review`, `review_text`, `reuse_scope`, `reuse_large` | Runs of earlier rounds with the same configuration, stream and seed, reused in the evaluation |
+| `review`, `reuse_scope`, `reuse_large` | Runs of earlier rounds with the same configuration, stream and seed, reused in the evaluation |
 | `ablation`, `ablation_sparse` | Ablation variants |
 | `timing_frozen`, `timing` | Isolated runs for the CPU column of the ablation |
 | `cost_r1` to `cost_r3`, `scaling` | Isolated runs for the cost and scaling analyses |
