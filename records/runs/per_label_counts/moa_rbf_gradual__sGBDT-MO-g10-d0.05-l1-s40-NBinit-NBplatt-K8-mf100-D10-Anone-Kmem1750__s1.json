@@ -1,0 +1,1 @@
+{"stream": "moa_rbf_gradual", "model": "sGBDT-MO-g10-d0.05-l1-s40-NBinit-NBplatt-K8-mf100-D10-Anone-Kmem1750", "seed": 1, "n": 20000, "L": 10, "nodes": 1027.536, "hist_cells": 9048.225, "split_cells": 27623.04, "scores_equal_record": true}

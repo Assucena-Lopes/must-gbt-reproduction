@@ -1,0 +1,1 @@
+{"stream": "cal500", "model": "BR-sGBDT-g10-d0.05-l1-s40-NBinit-NBplatt-mf100-D10-Anone", "seed": 2, "n": 502, "L": 174, "nodes": 36010.9422310757, "hist_cells": 427083.34661354584, "split_cells": 1322349.1314741035, "scores_equal_record": true}

@@ -1,0 +1,1 @@
+{"stream": "moa_rbf_dependency", "model": "BR-sGBDT-g10-d0.05-l1-s40-NBinit-NBplatt-mf100-D10-Anone", "seed": 1, "n": 20000, "L": 10, "nodes": 10437.47865, "hist_cells": 9218.5305, "split_cells": 27729.072, "scores_equal_record": true}
