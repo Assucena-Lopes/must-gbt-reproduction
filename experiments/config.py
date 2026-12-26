@@ -19,6 +19,7 @@ TEMPORAL = [s for s in REALS if s.endswith("_ord")]
 GROUPS = {"RBF": RBF, "Part": PART, "Perm.": PERMUTED, "Temp.": TEMPORAL, "Text": TEXT}
 STREAMS = [s for ss in GROUPS.values() for s in ss]
 DRIFT_STREAMS = RBF + [s for s in PART if s != "moa_part_stationary"]
+MULTI_DRIFT = ["moa_rbf_multi4", "moa_part_multi4_q10"]
 
 SPARSE = ["enron", "corel5k", "imdb", "medical_ord", "slashdot_ord", "ohsumed_ord", "20ng_ord", "tmc2007_ord",
           "pubmed_dis_covid_hash", "arxiv_cs_hash"]
@@ -102,7 +103,6 @@ ABLATION_DENSE = {
     "-NBinit": f"{B}-K8-mf100-D10-Anone-Kmem1750",
     "-sketch": f"{B}-NBinit-NBplatt-mf100-D10-Anone",
     "-shared": "BR-sGBDT-g10-d0.05-l1-s40-NBinit-NBplatt-mf100-D10-Anone",
-    "+replacement": f"{B}-NBinit-NBplatt-K8-mf100-D10-Kmem1750",
     "bagging": f"{B}-NBinit-NBplatt-K8-mf100-D10-Bag-Anone-Kmem1750",
     "init only": FROZEN["dense"].replace("-s40-", "-s0-"),
 }
@@ -113,9 +113,9 @@ ABLATION_SPARSE = {
     "-STinit": f"{BS}-s40-K8-mf100-D10-Anone",
     "-sketch": f"{BS}-s40-STinit-mf100-D10-Anone",
     "-shared": "BR-sGBDT-g25-d0.05-l1-s40-STinit-mf100-D10-Anone",
-    "+replacement": f"{BS}-s40-STinit-K8-mf100-D10",
     "bagging": f"{BS}-s40-STinit-K8-mf100-D10-Bag-Anone",
 }
+ROOTS_ONLY = {reg: m.replace("-D10-", "-D0-") for reg, m in FROZEN.items()}
 ABLATION_DENSE_STREAMS = [s for s in SMALL + MEDIUM if regime(s) == "dense"] + RBF + PART
 ABLATION_SPARSE_STREAMS = [s for s in STREAMS if regime(s) == "sparse"]
 
@@ -123,7 +123,21 @@ TIMING_STREAMS = [("yeast", 2), ("moa_rbf_abrupt", 1), ("mediamill", 2)]
 COST_STREAMS = [("yeast", 2), ("scene", 2), ("moa_rbf_abrupt", 1), ("moa_part_abrupt_q10", 1), ("tmc2007_ord", 1),
                 ("mediamill", 2)]
 COST_REPS = (1, 2, 3)
+SHARE_COST_STREAMS = ([(s, 1) for s in ("moa_rbf_abrupt", "moa_rbf_cardinality", "moa_rbf_dependency", "moa_rbf_gradual",
+                                         "moa_rbf_recurring")]
+                      + [(s, 2) for s in ("flags", "emotions", "scene", "yeast", "birds", "cal500")])
 SCALE_STREAMS = [f"moa_escala_L{n}" for n in (10, 25, 50, 100, 200)]
+SCALE_LABELS = [f"moa_part_esc_L{n}" for n in (10, 25, 50, 100)]
+VECTORIZED = {"full": FROZEN["dense"], "per_label": ABLATION_DENSE["-shared"],
+              "vectorized": ABLATION_DENSE["-shared"].replace("BR-sGBDT", "BRV-sGBDT")}
+VECTORIZED_STREAMS = SHARE_COST_STREAMS + [(s, 1) for s in SCALE_LABELS] + [("mediamill", 2)]
+VECTORIZED_SKETCH = ["moa_part_esc_L25", "moa_part_esc_L50", "moa_part_esc_L100", "mediamill"]
+VECTORIZED_MEMORY_MB = 100000
+SCALE_FEATURES = [f"moa_ruido_d{d}" for d in (50, 100, 200)]
+SCALE_FIXED = ["moa_fixo_L50"]
+LEARNABILITY_CALIBRATION = [s for s in DENSE_TUNE if s.startswith("moa_")]
+LEARNABILITY_TESTED = (SCALE_LABELS + ["moa_part_esc_L200"] + SCALE_FEATURES + ["moa_ruido_d400", "moa_fixo_L25"]
+                       + SCALE_FIXED)
 
 MEMORY_LIMIT_MB = 3000
 MAX_HOURS = 12
@@ -131,6 +145,7 @@ MAX_HOURS = 12
 SERVER_RATIO = 1.5246
 SERVER_MAX_HOURS = 18.3
 SERVER_MEMORY_MB = 8000
+SERVER_MEMORY_LARGE_MB = 64000
 
 BATCH_GRID = [f"XGB-w{w}-r{r}-n{n}-D{d}-lr{lr}" for w in (500, 1000, 2000) for r in (w // 4, w) for n in (50, 100)
               for d in (3, 5) for lr in ("0.1", "0.3")]

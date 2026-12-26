@@ -101,19 +101,15 @@ def figure(curves):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    from .cost import AXIS, BLUE, GREY, GREY2, GRID, INK, INK2, ORANGE
+    from .cost import AXIS, BLUE, FS, GREY, GREY2, INK, ORANGE, clean, save, style
 
-    plt.rcParams.update({"font.size": 7, "font.family": "sans-serif", "axes.edgecolor": AXIS, "axes.linewidth": 0.6,
-                         "xtick.color": INK2, "ytick.color": INK2, "xtick.labelsize": 6.5, "ytick.labelsize": 6.5,
-                         "axes.labelcolor": INK2, "axes.labelsize": 7, "pdf.fonttype": 42, "axes.titlesize": 7.2})
-    panels = [("moa_rbf_abrupt", "(a) RBF-abrupt: all 10 labels drift"),
-              ("moa_part_abrupt_q10", "(b) Part-abrupt-q10: 10 of 20 labels drift")]
+    style(plt)
     series = [("MuSt-GBT", C.SELECTED["sGBDT-MO"]["dense"], BLUE, "-", 1.7),
               ("BR-LevBag", C.SELECTED["BR-LevBag"]["dense"], ORANGE, "-", 1.0),
               ("MLSAMPkNN", C.SELECTED["MOA-MLSAMPkNN"]["dense"], GREY, (0, (4, 1.6)), 1.0),
               ("ML-BELS", C.SELECTED["ML-BELS"]["dense"], GREY2, (0, (1, 1.3)), 1.2)]
     fig, axes = plt.subplots(1, 2, figsize=(5.17, 1.95), sharey=True)
-    for ax, (stream, title) in zip(axes, panels):
+    for ax, (stream, title) in zip(axes, (("moa_rbf_abrupt", "(a)"), ("moa_part_abrupt_q10", "(b)"))):
         for p in K.load_labels_and_drifts(stream, 1)[1]:
             ax.axvline(p / 1000, color=AXIS, linewidth=0.8, zorder=1)
         for nm, m, col, dash, lw in series:
@@ -125,21 +121,52 @@ def figure(curves):
         ax.set_xlabel("Instances (thousands)")
         ax.set_xlim(0, 20.2)
         ax.set_xticks([0, 5, 10, 15, 20])
-        for side in ("top", "right"):
-            ax.spines[side].set_visible(False)
-        ax.tick_params(length=2.5, width=0.6)
-        ax.grid(True, color=GRID, linewidth=0.5, zorder=0)
-        ax.set_axisbelow(True)
+        clean(ax)
     axes[0].set_ylabel("Micro-F1, drifting labels")
     handles = [plt.Line2D([], [], color=col, lw=lw, linestyle=dash, label=nm) for nm, _, col, dash, lw in series]
-    fig.legend(handles=handles, loc="upper center", ncol=4, frameon=False, fontsize=6.5, handlelength=2.2,
+    fig.legend(handles=handles, loc="upper center", ncol=4, frameon=False, fontsize=FS, handlelength=2.2,
                columnspacing=1.6, bbox_to_anchor=(0.5, 1.0))
     fig.tight_layout(rect=(0, 0, 1, 0.93), w_pad=1.0)
-    p = K.OUT / "figures" / "fig_drift.pdf"
-    p.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(p)
+    save(fig, "Fig5.pdf")
     plt.close(fig)
-    print("wrote", p.relative_to(C.ROOT) if p.is_relative_to(C.ROOT) else p, flush=True)
+
+
+def multi(num):
+    rows = []
+    for s in C.MULTI_DRIFT:
+        for seed in SEEDS:
+            Y, drifts = K.load_labels_and_drifts(s, seed)
+            labs = affected(s, Y.shape[1])
+            Ya = Y[:, labs].astype(bool)
+            for m in MODELS:
+                f = K.find(["multi_drift"], s, m, seed)
+                P = (K.raw_scores(f) > 0.5 if m.startswith("ML-BELS") else K.scores(f) >= 0.5)[:, labs]
+                for k, (a, b, end) in enumerate(intervals(s, drifts, len(Y))):
+                    rows.append({"stream": s, "seed": seed, "model": m, "drift": k,
+                                 **measures(lambda lo, hi: micro_f1(Ya[lo:hi], P[lo:hi]), a, b, end)})
+    d = pd.DataFrame(rows)
+    num.section("Four concepts in sequence (drifts at 10,000, 20,000 and 30,000; drifting labels, 0.5 threshold)")
+    num.add("Runs, cases (stream, seed, drift), censored recoveries",
+            f"{len(d) // 3}, {len(d) // len(MODELS)}, {int(d.censored.sum())}")
+    changed = []
+    for m in MODELS:
+        cells = []
+        for q, dec in (("recovery", 0), ("drop", 3)):
+            y = d[d.model == m].pivot_table(index=["stream", "seed"], columns="drift", values=q)
+            a, b = y[0].to_numpy(), y[2].to_numpy()
+            p = wilcoxon(b - a).pvalue if (a != b).any() else 1.0
+            cells.append(f"{q} {a.mean():,.{dec}f} -> {b.mean():,.{dec}f} (p {p:.3f})")
+            if p < 0.05:
+                changed.append(f"{LABEL[m]} {q}")
+        num.add(f"{LABEL[m]}, first to third drift (Wilcoxon over the 8 cases, no correction)", "; ".join(cells))
+    num.add("Changes with p < 0.05", ", ".join(changed) or "none")
+    A = d.pivot_table(index=["stream", "seed", "drift"], columns="model", values="after")[MODELS]
+    R = d.pivot_table(index=["stream", "seed", "drift"], columns="model", values="recovery")[MODELS]
+    ra, rr = (-A).rank(axis=1).mean(), R.rank(axis=1).mean()
+    num.add(f"Mean rank over the {len(A)} cases, micro-F1 in the first 3,000 instances after the drift",
+            ", ".join(f"{LABEL[m]} {ra[m]:.2f}" for m in ra.sort_values().index))
+    num.add(f"Mean rank over the {len(R)} cases, recovery (lower is faster)",
+            ", ".join(f"{LABEL[m]} {rr[m]:.2f}" for m in rr.sort_values().index))
 
 
 def run(num, order):
@@ -162,6 +189,9 @@ def run(num, order):
 
     num.section("Behaviour after a drift (drifting labels, 0.5 threshold)")
     num.add("Streams in the comparison", f"{len(cols['after'][0])}; missing or DNF runs: {len(missing)}")
+    cut = d[d.rule == "cut"]
+    num.add("Cases (stream, seed, drift) per method; censored recoveries",
+            ", ".join(f"{LABEL[m]} {int((cut.model == m).sum())}, {int(cut[cut.model == m].censored.sum())}" for m in MODELS))
     for meas, _ in MEASURES:
         A, R, h = cols[meas]
         num.add(meas, ", ".join(f"{LABEL[m]} {A[m].mean():.3f} (rank {R[m]:.2f}"
@@ -172,3 +202,4 @@ def run(num, order):
                       for m in sorted(MODELS, key=lambda m: R[m])))
     Ar, _, _ = compare(d, "auc", "recovery", low=True)
     num.add("MuSt-GBT, recovery in AUC (instances, mean over the streams)", f"{Ar[OURS].mean():,.0f}")
+    multi(num)

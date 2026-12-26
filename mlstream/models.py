@@ -108,10 +108,11 @@ def _must(name, n_labels, n_features, seed, n_models):
     from .mo_tree import BRStreamingGBDT, StreamingGBDTMO
 
     br = name.startswith("BR-sGBDT")
+    brv = name.startswith("BRV-sGBDT")
     kw = {"n_steps": n_models * 2, "lr": 0.3}
-    for tok in name[len("BR-sGBDT" if br else "sGBDT-MO"):].split("-")[1:]:
-        if tok[0] == "A":
-            kw["adapt"] = tok[1:]
+    for tok in name[len("BRV-sGBDT" if brv else "BR-sGBDT" if br else "sGBDT-MO"):].split("-")[1:]:
+        if tok == "Anone":
+            continue
         elif tok == "NBinit":
             kw["init"] = "nb"
         elif tok == "STinit":
@@ -120,12 +121,17 @@ def _must(name, n_labels, n_features, seed, n_models):
             kw["init_platt"] = True
         elif tok == "Bag":
             kw["combine"] = "bag"
+        elif tok == "Par":
+            kw["combine"] = "par"
         elif re.fullmatch(r"Kmem\d+", tok):
             kw["sketch_mem_mb"] = float(tok[4:])
         else:
             k = re.match(r"[A-Za-z]+", tok).group(0)
             arg, conv = MUST_KEYS[k]
             kw[arg] = conv(tok[len(k):])
+    if brv:
+        from .br_vec import BRVecGBDT
+        return BRVecGBDT(n_labels, n_features, seed=seed, **kw)
     if br:
         return BRStreamingGBDT(n_labels, n_features, seed=seed, **kw)
     return StreamingGBDTMO(n_labels, n_features, seed=seed, **kw)
@@ -134,7 +140,7 @@ def _must(name, n_labels, n_features, seed, n_models):
 def build(name: str, n_labels: int, n_features: int, seed: int = 0, n_models: int = 10, budget: float = BR_BUDGET_MB):
     if name.endswith("-nocap"):
         return build(name[:-6], n_labels, n_features, seed, n_models, budget=float("inf"))
-    if name.startswith("sGBDT-MO") or name.startswith("BR-sGBDT"):
+    if name.startswith(("sGBDT-MO", "BR-sGBDT", "BRV-sGBDT")):
         return _must(name, n_labels, n_features, seed, n_models)
     if name == "BR-LR":
         return OnlineLR(n_labels, n_features)

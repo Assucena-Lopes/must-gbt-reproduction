@@ -224,16 +224,30 @@ def batch_run(num, d, order, complete):
     num.add("micro-F1: loss from the own best t to 0.5, MuSt-GBT / reference",
             f"{best[K.CONTROL, 'micro_f1'][0] - best[K.CONTROL, 'micro_f1'][2]:.3f} / "
             f"{best[XGB, 'micro_f1'][0] - best[XGB, 'micro_f1'][2]:.3f}")
+    isolated_cost(num)
     x = K.used(d, "t0.5", C.STREAMS)
-    x = x[x.status.isna() & x.model.isin([K.CONTROL, XGB])]
-    c = x.groupby(["stream", "model"]).cpu_s.mean().unstack().dropna()
-    ratio = (c[XGB] / c[K.CONTROL]).reindex([s for s in C.STREAMS if s in c.index])
-    num.add("CPU of the evaluation runs, reference / MuSt-GBT: geometric mean (datasets)",
-            f"{K.geomean(ratio):.2f} ({len(ratio)})")
-    num.add("CPU ratio, the two largest", ", ".join(f"{s} {v:.2f}" for s, v in ratio.sort_values().tail(2).items()))
-    nf = x[x.model == XGB].groupby("stream").n_fits.max()
+    x = x[x.status.isna() & (x.model == XGB)]
+    nf = x.groupby("stream").n_fits.max()
     num.add("Trainings of the reference on the smallest datasets",
             ", ".join(f"{s} {int(nf[s])}" for s in ("flags", "emotions", "cal500", "birds")))
+
+
+def isolated_cost(num):
+    from .cost import mem, runs
+
+    ratio, peak = {}, {XGB: [], K.CONTROL: []}
+    for s, seed in C.COST_STREAMS:
+        ref = [K.read(f) for rep in C.COST_REPS
+               if (f := K.find([f"batch_cost_r{rep}"], s, C.BATCH_SELECTED[C.regime(s)], seed)) is not None]
+        ours = runs(s, "sGBDT-MO", seed)
+        ratio[s] = float(np.median([r["cpu_time_s"] for r in ref]) / np.median([r["cpu_time_s"] for r in ours]))
+        peak[XGB].append(float(np.median([mem(r) for r in ref])) / 1000)
+        peak[K.CONTROL].append(float(np.median([mem(r) for r in ours])) / 1000)
+    lo, hi = min(ratio, key=ratio.get), max(ratio, key=ratio.get)
+    num.add("Isolated runs (cost datasets), CPU of the reference / MuSt-GBT: geometric mean (datasets); lowest; highest",
+            f"{K.geomean(list(ratio.values())):.2f} ({len(ratio)}); {lo} {ratio[lo]:.2f}; {hi} {ratio[hi]:.2f}")
+    num.add("Isolated runs, peak memory (GB): reference; MuSt-GBT",
+            "; ".join(f"{min(v):.1f} to {max(v):.1f}" for v in peak.values()))
 
 
 def pair(d, rule, met):

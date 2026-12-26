@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+.venv/
+/external/
+/build/
+/runs/
+/outputs/
+/data/raw/
+/data/processed/
+/data/moa/

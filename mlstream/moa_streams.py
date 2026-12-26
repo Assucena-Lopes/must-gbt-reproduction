@@ -56,6 +56,8 @@ def _tune_scenarios(o: int = 0):
 
 PART_L, PART_BLOCK, PART_D = 20, 5, 10
 TUNE_PART_L, TUNE_PART_BLOCK, TUNE_PART_D = 12, 4, 12
+SCALE_SEED, SCALE_BLOCKS = 5001, (2, 5, 10, 20, 40)
+FIXED_FROM_L = 100
 
 
 def _part_scenarios(o: int = 0):
@@ -88,6 +90,13 @@ def _part_scenarios(o: int = 0):
     tseeds = [201 + 10 * i + o for i in range(TUNE_PART_L // TUNE_PART_BLOCK)]
     out["moa_part_tune_abrupt"] = (20000, TUNE_PART_BLOCK, [tblock(sd) for sd in tseeds[:-1]]
                                    + [_drift(tblock(tseeds[-1]), tblock(tseeds[-1] + 5), 10000)], [10000])
+    for nb in SCALE_BLOCKS:
+        out[f"moa_part_esc_L{PART_BLOCK * nb}"] = (20000, 0, [block(SCALE_SEED + 10 * i + o) for i in range(nb)], [])
+
+    def multi(sd):
+        return _drift(_drift(_drift(block(sd), block(sd + 5), 10000), block(sd + 7), 20000), block(sd + 9), 30000)
+
+    out["moa_part_multi4_q10"] = (40000, 10, blocks(10, multi), [10000, 20000, 30000])
     return out
 
 
@@ -98,9 +107,19 @@ def _scale_scenarios(o: int = 0):
     return {f"moa_escala_L{n}": (20000, _meta(_rbf(1001 + o), 1001 + o, z=0.2 * n, n_labels=n), []) for n in SCALE_L}
 
 
+def _multi_scenarios(o: int = 0):
+    a, b, c, d = 1 + o, 2 + o, 3 + o, 4 + o
+
+    def m(sd):
+        return _meta(_rbf(sd), sd)
+
+    return {"moa_rbf_multi4": (40000, _drift(_drift(_drift(m(a), m(b), 10000), m(c), 20000), m(d), 30000),
+                               [10000, 20000, 30000])}
+
+
 def _spec(name: str, seed: int):
     o = 10 * (seed - 1)
-    return {**_scenarios(o), **_tune_scenarios(o), **_scale_scenarios(o)}[name]
+    return {**_scenarios(o), **_tune_scenarios(o), **_scale_scenarios(o), **_multi_scenarios(o)}[name]
 
 
 def _write(spec: str, n: int, path: Path) -> Path:
@@ -151,6 +170,14 @@ def drift_info(name: str, seed: int = 1):
 
 
 def load(name: str, seed: int = 1):
+    noise = re.fullmatch(r"moa_ruido_d(\d+)", name)
+    if noise:
+        X, Y, pos = load(f"moa_part_esc_L{PART_BLOCK * int(noise.group(1)) // PART_D}", seed)
+        return X, Y[:, :2 * PART_BLOCK], pos
+    fixed = re.fullmatch(r"moa_fixo_L(\d+)", name)
+    if fixed:
+        X, Y, pos = load(f"moa_part_esc_L{FIXED_FROM_L}", seed)
+        return X, Y[:, :int(fixed.group(1))], pos
     if name.startswith("moa_part_"):
         n, _, specs, pos = _part_spec(name, seed)
         parts = [_read_arff(_write(sp, n, _path(name, seed, f"__b{i}"))) for i, sp in enumerate(specs)]

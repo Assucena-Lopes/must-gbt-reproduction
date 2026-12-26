@@ -134,7 +134,7 @@ def run_job(job, out_dir: Path, max_hours: float, infer_time_dnf: bool, memory_m
             return out.name, f"DNF time ({e})"
         _save_scores(out, S=S.astype(np.float16))
         res.update(info)
-        for attr in ("n_replacements", "sketch_switched_at", "hist_mb_peak"):
+        for attr in ("sketch_switched_at", "hist_mb_peak"):
             if hasattr(m, attr):
                 res[attr] = getattr(m, attr)
         if stream.startswith("moa_part_"):

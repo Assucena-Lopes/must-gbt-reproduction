@@ -146,86 +146,107 @@ def scaling():
     return Ls, data, triv
 
 
-def figure(rank, qc, Ls, data):
+FS = 8
+
+
+def style(plt):
+    plt.rcParams.update({"font.size": FS, "font.family": "sans-serif", "axes.edgecolor": AXIS, "axes.linewidth": 0.6,
+                         "xtick.color": INK2, "ytick.color": INK2, "xtick.labelsize": FS, "ytick.labelsize": FS,
+                         "axes.labelcolor": INK2, "axes.labelsize": FS, "pdf.fonttype": 42, "axes.titlesize": FS})
+
+
+def colour(m):
+    return BLUE if m == K.CONTROL else ORANGE if m in BR else GREY
+
+
+def marker(m):
+    return "o" if m == K.CONTROL else "s" if m in BR else "^"
+
+
+def dash(m):
+    return "-" if m == K.CONTROL or m in BR else (0, (4, 1.6))
+
+
+def clean(ax):
+    for side in ("top", "right"):
+        ax.spines[side].set_visible(False)
+    ax.tick_params(length=2.5, width=0.6)
+    ax.grid(True, color=GRID, linewidth=0.5, zorder=0)
+    ax.set_axisbelow(True)
+
+
+def spread(ys, gap):
+    order = np.argsort(ys)
+    out = np.array(ys, dtype=float)
+    for _ in range(200):
+        moved = False
+        for a, b in zip(order[:-1], order[1:]):
+            dd = gap - (out[b] - out[a])
+            if dd > 1e-6:
+                out[a] -= dd / 2
+                out[b] += dd / 2
+                moved = True
+        if not moved:
+            break
+    return out
+
+
+NUDGE = {"MuSt-GBT": (6, 0), "BR-SRP": (5, -1), "BR-ARF": (5, -1), "BR-LevBag": (5, 1), "ARkNN": (5, -2), "MLHAT": (5, 0),
+         "MLSAMPkNN": (4, -8), "ML-BELS": (0, 8), "BR-LR": (5, -1)}
+
+
+def save(fig, name):
+    p = K.OUT / "figures" / name
+    p.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(p)
+    print("wrote", p.relative_to(C.ROOT) if p.is_relative_to(C.ROOT) else p, flush=True)
+
+
+def figure(rank, qc, Ls, series):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    plt.rcParams.update({"font.size": 7, "font.family": "sans-serif", "axes.edgecolor": AXIS, "axes.linewidth": 0.6,
-                         "xtick.color": INK2, "ytick.color": INK2, "xtick.labelsize": 6.5, "ytick.labelsize": 6.5,
-                         "axes.labelcolor": INK2, "axes.labelsize": 7, "pdf.fonttype": 42, "axes.titlesize": 7.2})
-
-    def colour(m):
-        return BLUE if m == K.CONTROL else ORANGE if m in BR else GREY
-
-    def clean(ax):
-        for side in ("top", "right"):
-            ax.spines[side].set_visible(False)
-        ax.tick_params(length=2.5, width=0.6)
-        ax.grid(True, color=GRID, linewidth=0.5, zorder=0)
-        ax.set_axisbelow(True)
-
-    def spread(ys, gap):
-        order = np.argsort(ys)
-        out = np.array(ys, dtype=float)
-        for _ in range(200):
-            moved = False
-            for a, b in zip(order[:-1], order[1:]):
-                dd = gap - (out[b] - out[a])
-                if dd > 1e-6:
-                    out[a] -= dd / 2
-                    out[b] += dd / 2
-                    moved = True
-            if not moved:
-                break
-        return out
-
+    style(plt)
     cpu_x = {m: qc[m][0] for m in rank}
-    fig, (a, b) = plt.subplots(1, 2, figsize=(5.17, 2.1), gridspec_kw={"width_ratios": [1, 1.12]})
+    fig, (a, b) = plt.subplots(1, 2, figsize=(5.17, 2.1), gridspec_kw={"width_ratios": [1.38, 1]})
     for m in rank:
-        a.scatter(cpu_x[m], rank[m], s=26 if m == K.CONTROL else 16, color=colour(m), zorder=3, linewidths=0)
-    nudge = {"MuSt-GBT": (5, 3), "BR-SRP": (-5, -1), "BR-ARF": (-5, -1), "BR-LevBag": (-5, 2), "ARkNN": (5, -3),
-             "MLHAT": (5, -2), "MLSAMPkNN": (0, -9), "ML-BELS": (-4, 3), "BR-LR": (3, 7)}
+        a.scatter(cpu_x[m], rank[m], s=30 if m == K.CONTROL else 18, color=colour(m), marker=marker(m), zorder=3,
+                  linewidths=0)
     for m in rank:
-        dx, dy = nudge[m]
-        a.annotate(m, (cpu_x[m], rank[m]), xytext=(dx, dy), textcoords="offset points", fontsize=6.3, color=INK,
+        dx, dy = NUDGE[m]
+        a.annotate(m, (cpu_x[m], rank[m]), xytext=(dx, dy), textcoords="offset points", fontsize=FS, color=INK,
                    ha="right" if dx < 0 else ("center" if dx == 0 else "left"), va="center",
                    fontweight="bold" if m == K.CONTROL else "normal")
+    a.minorticks_off()
     a.set_xscale("log")
-    a.set_xlim(0.008, 300)
+    a.set_xlim(0.008, 1100)
     a.set_xticks([0.01, 0.1, 1, 10, 100])
     a.set_xticklabels(["0.01×", "0.1×", "1×", "10×", "100×"])
     a.set_ylim(8.3, 1.3)
     a.set_xlabel("CPU time relative to MuSt-GBT (log scale)")
-    a.set_ylabel("Mean rank in macro-F1 (lower is better)")
-    a.set_title("(a) Rank against cost", loc="left", color=INK)
+    a.set_ylabel("Mean rank in macro-F1\n(lower is better)")
+    a.set_title("(a)", loc="left", color=INK)
     clean(a)
+    a.spines["bottom"].set_bounds(0.008, 100)
 
     ends = {}
-    for fam in FAMS:
-        m = short(fam)
-        vals = [rounded(data[m, s]["cpu"]) if "cpu" in data.get((m, s), {}) else None for s in C.SCALE_STREAMS]
+    for m, vals in series.items():
         xs = [L for L, v in zip(Ls, vals) if v is not None]
-        ys = [v for v in vals if v is not None]
-        if not xs:
-            continue
+        ys = [rounded(v) for v in vals if v is not None]
         b.plot(xs, ys, color=colour(m), linewidth=1.7 if m == K.CONTROL else 1.0, zorder=4 if m == K.CONTROL else 3,
-               marker="o", markersize=2.6 if m == K.CONTROL else 2.0, linestyle="--" if m == "BR-SGBT" else "-")
+               linestyle=dash(m), marker=marker(m), markersize=3.0 if m == K.CONTROL else 2.6, markeredgewidth=0)
         ends[m] = (xs[-1], ys[-1])
+        if xs[-1] < Ls[-1]:
+            b.plot([xs[-1]], [ys[-1]], color=colour(m), marker="x", markersize=4.6, markeredgewidth=1.1,
+                   linestyle="none", zorder=5)
     full = [m for m in ends if ends[m][0] == Ls[-1]]
-    pos = spread([np.log10(ends[m][1]) for m in full], 0.40)
+    pos = spread([np.log10(ends[m][1]) for m in full], 0.56)
     for m, p in zip(full, pos):
-        b.text(228, 10 ** p, m, fontsize=6.3, color=INK, va="center", fontweight="bold" if m == K.CONTROL else "normal")
-    limit = {"memory_limit": "over 3 GB", "time_limit": "over 12 h of CPU"}
-    for m in ends:
-        if m not in full:
-            nxt = Ls[Ls.index(ends[m][0]) + 1]
-            why = limit.get(data[m, C.SCALE_STREAMS[Ls.index(nxt)]]["status"], "did not finish")
-            b.annotate(f"{m} ({why} at {nxt} labels)", ends[m], xytext=(5, 8), textcoords="offset points",
-                       fontsize=6.3, color=INK, ha="left", va="center")
+        b.text(116, 10 ** p, m, fontsize=FS, color=INK, va="center", fontweight="bold" if m == K.CONTROL else "normal")
     b.set_xscale("log")
     b.set_yscale("log")
-    b.set_xlim(8.5, 900)
+    b.set_xlim(7.5, 520)
     b.set_xticks(Ls)
     b.set_xticklabels([str(L) for L in Ls])
     b.minorticks_off()
@@ -234,20 +255,21 @@ def figure(rank, qc, Ls, data):
     b.set_yticklabels(["1", "10", "100", "1,000", "10,000"])
     b.set_xlabel("Number of labels (log scale)")
     b.set_ylabel("CPU time (s, log scale)")
-    b.set_title("(b) Cost against the number of labels", loc="left", color=INK)
+    b.set_title("(b)", loc="left", color=INK)
     clean(b)
-    b.spines["bottom"].set_bounds(8.5, 200)
-    handles = [plt.Line2D([], [], color=BLUE, lw=1.7, label="MuSt-GBT"),
-               plt.Line2D([], [], color=ORANGE, lw=1.0, label="BR ensembles"),
-               plt.Line2D([], [], color=GREY, lw=1.0, label="other methods")]
-    fig.legend(handles=handles, loc="upper center", ncol=3, frameon=False, fontsize=6.5, handlelength=1.6,
-               columnspacing=1.6, bbox_to_anchor=(0.5, 1.0))
-    fig.tight_layout(rect=(0, 0, 1, 0.94), w_pad=1.2)
-    p = K.OUT / "figures" / "fig_cost.pdf"
-    p.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(p)
+    b.spines["bottom"].set_bounds(Ls[0], Ls[-1])
+    handles = [plt.Line2D([], [], color=BLUE, lw=1.7, marker="o", markersize=3.4, markeredgewidth=0, label="MuSt-GBT"),
+               plt.Line2D([], [], color=ORANGE, lw=1.0, marker="s", markersize=3.0, markeredgewidth=0,
+                          label="BR ensembles"),
+               plt.Line2D([], [], color=GREY, lw=1.0, linestyle=(0, (4, 1.6)), marker="^", markersize=3.2,
+                          markeredgewidth=0, label="other methods"),
+               plt.Line2D([], [], color=ORANGE, marker="x", markersize=4.6, markeredgewidth=1.1, linestyle="none",
+                          label="then over 3 GB")]
+    fig.legend(handles=handles, loc="upper center", ncol=4, frameon=False, fontsize=FS, handlelength=1.8,
+               columnspacing=1.2, handletextpad=0.5, borderpad=0.1, bbox_to_anchor=(0.5, 1.01))
+    fig.tight_layout(rect=(0, 0, 1, 0.92), w_pad=0.8, pad=0.3)
+    save(fig, "Fig2.pdf")
     plt.close(fig)
-    print("wrote", p.relative_to(C.ROOT) if p.is_relative_to(C.ROOT) else p, flush=True)
 
 
 def run(num, all31):
@@ -256,9 +278,11 @@ def run(num, all31):
     mq = moa_ratios()
     K.write_table("tab_cost.tex", cost_table(cpu, ratio, peak, rss, {**qc, **mq}))
     rank = {m: K.r2(all31["macro_f1"]["rank"][m]) for m in K.ORDER}
-    Ls, data, triv = scaling()
-    figure(rank, qc, Ls, data)
+    from . import scale
+
+    figure(rank, qc, *scale.figure_series())
     quality_figure(all31, qc)
+    Ls, data, triv = scaling()
 
     num.section("Cost, isolated runs (median of the repetitions)")
     num.add("Geometric mean of the CPU ratio to MuSt-GBT (datasets used)",
@@ -293,8 +317,14 @@ def run(num, all31):
         rel = [f"{rounded(data[m, s]['cpu'] / data[K.CONTROL, s]['cpu'], 2):g}" if "cpu" in data.get((m, s), {}) else "-"
                for s in C.SCALE_STREAMS]
         num.add(f"{m}: CPU relative to MuSt-GBT", ", ".join(rel))
+    first, last = C.SCALE_STREAMS[0], C.SCALE_STREAMS[-1]
+    gr = [data[m, last]["cpu"] / data[m, first]["cpu"] for m in ("BR-ARF", "BR-SRP", "BR-LevBag")
+          if "cpu" in data.get((m, last), {}) and "cpu" in data.get((m, first), {})]
+    num.add(f"BR ensembles of trees: CPU growth from L={Ls[0]} to L={Ls[-1]} (min-max)", f"{min(gr):.1f}-{max(gr):.1f}")
     for s, L in zip(C.SCALE_STREAMS, Ls):
-        num.add(f"L={L}: best trivial macro-F1 (0.5 threshold)", f"{triv[s]['macro_f1'][0]:.3f} ({triv[s]['macro_f1'][1]})")
+        top = max(v["macro"] for (m, ss), v in data.items() if ss == s and "macro" in v)
+        num.add(f"L={L}: best trivial macro-F1 (0.5 threshold); best macro-F1 of the methods",
+                f"{triv[s]['macro_f1'][0]:.3f} ({triv[s]['macro_f1'][1]}); {top:.3f}")
     return qc
 
 
@@ -399,36 +429,38 @@ def quality_figure(all31, qc):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    surface, ink, ink2, muted, grid, axis = "#fcfcfb", "#0b0b0b", "#52514e", "#898781", "#e1e0d9", "#c3c2b7"
-    ours, brc, other = "#2a78d6", "#eb6834", "#898781"
-    plt.rcParams.update({"font.family": "Helvetica", "font.size": 9, "axes.edgecolor": axis, "axes.labelcolor": ink2,
-                         "xtick.color": muted, "ytick.color": muted, "text.color": ink})
-    fig, axes = plt.subplots(1, 2, figsize=(10.5, 3.6), sharex=True, facecolor=surface, gridspec_kw={"wspace": 0.28})
-    below = {"macro_f1": set(), "micro_f1": {"BR-LevBag"}}
-    for ax, met, title in zip(axes, ("micro_f1", "macro_f1"), ("Micro-F1", "Macro-F1")):
-        ax.set_facecolor(surface)
-        ax.axvline(1, color=grid, lw=1, zorder=0)
-        for m in K.ORDER:
-            x, y = qc[m][0], all31[met]["rank"][m]
-            c = ours if m == K.CONTROL else brc if m in BR else other
-            ax.scatter([x], [y], s=46 if m == K.CONTROL else 30, color=c, edgecolor=surface, linewidth=1.5, zorder=3)
-            ax.annotate(m, (x, y), xytext=(6, -11 if m in below[met] else 3), textcoords="offset points", fontsize=8,
-                        color=ink if m == K.CONTROL else ink2, fontweight="bold" if m == K.CONTROL else "normal")
+    style(plt)
+    x = {m: qc[m][0] for m in K.ORDER}
+    nudge_mi = {"MuSt-GBT": (6, 0), "ML-BELS": (0, -9), "BR-LR": (5, 0), "ARkNN": (5, 0), "MLSAMPkNN": (5, 0),
+                "MLHAT": (0, 8), "BR-ARF": (5, -3), "BR-SRP": (5, 6), "BR-LevBag": (5, -4)}
+    nudge_ma = dict(NUDGE, **{"BR-LR": (-2, 8, "left")})
+    fig, axes = plt.subplots(1, 2, figsize=(5.17, 2.6))
+    for ax, met, letter, measure, nudge in ((axes[0], "micro_f1", "(a)", "micro-F1", nudge_mi),
+                                            (axes[1], "macro_f1", "(b)", "macro-F1", nudge_ma)):
+        for m in sorted(K.ORDER, key=lambda m: x[m]):
+            y = K.r2(all31[met]["rank"][m])
+            ax.scatter(x[m], y, s=30 if m == K.CONTROL else 18, color=colour(m), marker=marker(m), zorder=3,
+                       linewidths=0)
+            dx, dy, *ha = nudge[m]
+            ax.annotate(m, (x[m], y), xytext=(dx, dy), textcoords="offset points", fontsize=FS, color=INK,
+                        ha=ha[0] if ha else ("right" if dx < 0 else ("center" if dx == 0 else "left")), va="center",
+                        fontweight="bold" if m == K.CONTROL else "normal")
         ax.set_xscale("log")
-        ax.set_xlim(0.008, 200)
-        ticks = [0.01, 0.1, 1, 10, 100]
-        ax.set_xticks(ticks)
-        ax.set_xticklabels([f"{t:g}×" for t in ticks])
+        ax.set_xlim(0.008, 1100)
+        ax.set_xticks([0.01, 0.1, 1, 10, 100])
+        ax.set_xticklabels(["0.01×", "", "1×", "", "100×"])
         ax.minorticks_off()
-        ax.invert_yaxis()
-        ax.set_title(f"{title} (0.5 threshold, {len(C.STREAMS)} datasets)", fontsize=9, color=ink2, loc="left")
-        ax.set_xlabel("CPU time relative to MuSt-GBT (×, log scale; isolated runs, median of 3)")
-        ax.grid(True, axis="y", color=grid, lw=0.6)
-        for side in ("top", "right"):
-            ax.spines[side].set_visible(False)
-    axes[0].set_ylabel("Mean rank (lower is better)")
-    p = K.OUT / "figures" / "fig_quality_cost.pdf"
-    p.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(p, dpi=300, bbox_inches="tight", pad_inches=0.02, facecolor=surface)
+        ax.set_ylabel(f"Mean rank in {measure}\n(lower is better)")
+        ax.set_title(letter, loc="left", color=INK)
+        clean(ax)
+        ax.spines["bottom"].set_bounds(0.008, 100)
+    axes[0].set_ylim(6.9, 2.5)
+    axes[1].set_ylim(8.3, 1.3)
+    handles = [plt.Line2D([], [], color=c, marker=mk, markersize=4.4, markeredgewidth=0, linestyle="none", label=lab)
+               for c, mk, lab in ((BLUE, "o", "MuSt-GBT"), (ORANGE, "s", "BR ensembles"), (GREY, "^", "other methods"))]
+    fig.legend(handles=handles, loc="upper center", ncol=3, frameon=False, fontsize=FS, handletextpad=0.3,
+               columnspacing=1.6, bbox_to_anchor=(0.5, 1.0))
+    fig.supxlabel("CPU time relative to MuSt-GBT (log scale)", fontsize=FS, color=INK2)
+    fig.tight_layout(rect=(0, 0, 1, 0.94), w_pad=1.2, pad=0.4)
+    save(fig, "Fig4.pdf")
     plt.close(fig)
-    print("wrote", p.relative_to(C.ROOT) if p.is_relative_to(C.ROOT) else p, flush=True)

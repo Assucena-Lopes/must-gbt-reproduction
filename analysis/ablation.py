@@ -46,9 +46,11 @@ def _run(args):
                 rk = K.ranking(Y, S)
                 g = K.metrics(Y, decision.apply("gthr", Y, S))
                 P[v] = decision.apply("thr", Y, S)
+                t = K.metrics(Y, P[v])
                 row.update(rl=rk["ranking_loss"], ap=rk["avg_precision"], micro_gthr=g["micro_f1"],
-                           macro_gthr=g["macro_f1"], macro_thr=K.metrics(Y, P[v])["macro_f1"],
-                           card=float((S >= 0.5).sum(1).mean()), cells_thr=float(P[v].mean()))
+                           macro_gthr=g["macro_f1"], macro_thr=t["macro_f1"], micro_thr=t["micro_f1"],
+                           ham_thr=t["hamming_loss"], card=float((S >= 0.5).sum(1).mean()),
+                           cells_thr=float(P[v].mean()), prev=float(Y.mean()))
         rows.append(row)
     part = None
     if extra and s in C.PART and Y is not None:
@@ -207,7 +209,7 @@ def run(num):
         num.add(f"  {s}", "never" if x.empty else f"{x.mean():,.0f} ({len(x)} of {int((sw.stream == s).sum())})")
 
     num.section("Ablation without a threshold and with the online rules (dense regime)")
-    for v in ["bagging", "-shared", "-NBinit", "-Platt", "-sketch", "+replacement"]:
+    for v in ["bagging", "-shared", "-NBinit", "-Platt", "-sketch"]:
         cells = []
         for met, low in {**MEASURES, **EXTRA}.items():
             A = complete_matrix(dd, dense_v, C.ABLATION_DENSE_STREAMS, met)[0]
@@ -226,6 +228,17 @@ def run(num):
     num.add("Part streams, per-label threshold: fraction of pairs marked, macro-F1 (full, one booster per label, "
             "exact histograms)", ", ".join(f"{v} {thr.at[v, 'cells_thr']:.1%} {thr.at[v, 'macro_thr']:.3f}"
                                            for v in ("full", "-shared", "-sketch")))
+    rest = [s for s in C.ABLATION_DENSE_STREAMS if s not in C.PART]
+    cells = []
+    for met, low in (("micro_thr", False), ("macro_thr", False), ("ham_thr", True)):
+        g = gains(complete_matrix(dd, dense_v, rest, met)[0], "-shared", low)
+        cells.append(f"{met} {g.mean():+.3f} ({int((g > 0).sum())}/{int((g == 0).sum())}/{int((g < 0).sum())}; "
+                     f"p {wilcoxon(g).pvalue:.3f})")
+    num.add(f"Dense datasets without the Part streams ({len(rest)}), per-label threshold: full minus one booster per label "
+            "(gain of sharing; datasets ahead/level/behind; uncorrected Wilcoxon)", "; ".join(cells))
+    x = dd[dd.stream.isin(rest) & dd.status.isna() & (dd.variant == "full")].groupby("stream")[["cells_thr", "prev"]].mean()
+    num.add(f"Same {len(rest)} datasets: fraction of pairs marked by the per-label threshold (full method), true fraction",
+            f"{x.cells_thr.mean():.1%}, {x.prev.mean():.1%}")
     num.add("Part streams: label prevalence, macro-F1 of predicting all labels, agreement of the full method and one "
             "booster per label under the per-label threshold",
             f"{part.prevalence.mean():.1%}, {part.all_macro.mean():.3f}, {part.agree.mean():.1%}")

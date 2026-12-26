@@ -7,6 +7,7 @@ This repository contains the implementation of MuSt-GBT, the integrations of the
 | Path | Content |
 |---|---|
 | `mlstream/mo_tree.py` | MuSt-GBT (`StreamingGBDTMO`) and its one-booster-per-label variant (`BRStreamingGBDT`) |
+| `mlstream/br_vec.py` | The one-booster-per-label variant computed with the trees of each boosting step in common arrays (`BRVecGBDT`), with the same scores |
 | `mlstream/models.py` | Construction of every model from its name; BR wrappers of River learners; MLHAT wrapper |
 | `mlstream/moa_bridge.py`, `java/bridge/` | Runs of MLSAMPkNN, ARkNN, BR-SGBT and the MOA versions of BR-ARF, BR-SRP and BR-LevBag in MOA |
 | `mlstream/batch_xgb.py` | Batch reference: multi-output XGBoost retrained on a sliding window |
@@ -59,7 +60,7 @@ All commands below run from the repository root with the environment active.
 
 | Streams | Source | How they are obtained |
 |---|---|---|
-| 5 RBF and 9 Part streams; 4 synthetic tuning streams; 5 scaling streams (`moa_*`) | MOA 2024.07.0 generators, specified in `mlstream/moa_streams.py` | Generated on first use and cached in `data/moa/` |
+| 5 RBF and 9 Part streams; 4 synthetic tuning streams; the scaling streams; 2 streams with four concepts (`moa_*`) | MOA 2024.07.0 generators, specified in `mlstream/moa_streams.py` | Generated on first use and cached in `data/moa/` |
 | 15 real datasets of the evaluation and 9 real tuning datasets | OpenML (`emotions`, `enron`, `scene`, `yeast`, `birds`, `genbase`, `image`, `langlog`, `slashdot`; data ids in `mlstream/data.py`) and the multi-label repository of the KDIS group of the University of Córdoba (MEKA files of the other 15) | Downloaded on first use into `data/raw/` and converted into `data/processed/` |
 | PubMed and arXiv-CS text streams | PubMed records retrieved through NCBI E-utilities with MeSH 2026; arXiv metadata snapshot `librarian-bots/arxiv-metadata-snapshot` on Hugging Face, revision `5071ce89fe1da64b9d51284b44b924412cd044b7` | Processed files in `data/text/` |
 
@@ -88,30 +89,36 @@ The first downloads the 11 parquet files of the arXiv snapshot. The second downl
 python -m analysis
 ```
 
-This reads `records/runs/`, computes every measure from the saved scores under the decision threshold of 0.5 (and, for Tables 20 to 24, under the other decision rules) and writes:
+This reads `records/runs/`, computes every measure from the saved scores under the decision threshold of 0.5 (and, for Tables 22 to 25, under the other decision rules) and writes:
 
 - `outputs/tables/*.tex`, with the file names of the tables of the article;
-- `outputs/figures/*.pdf`;
-- `outputs/numbers.txt`, with the values quoted in the text: ranks, wins, Friedman, Nemenyi and Holm-adjusted Wilcoxon results, the 23 datasets on which all methods finish, DNF counts and their causes, cost ratios, switch points of the sketch, the tuning selection, the comparisons on other units, the two versions of the sketch policy, the MOA ensembles, the decision rules, the batch reference and the checks of the server runs.
+- `outputs/figures/Fig2.pdf` to `Fig5.pdf`, with the file names of the figures of the article (Fig. 1 is a diagram drawn in the manuscript);
+- `outputs/numbers.txt`, with the values quoted in the text: ranks, wins, Friedman, Nemenyi and Holm-adjusted Wilcoxon results, the 23 datasets on which all methods finish, DNF counts and their causes, cost ratios, switch points of the sketch, the tuning selection, the comparisons on other units, the two versions of the sketch policy, the MOA ensembles, the decision rules, the batch reference, the ranks by prevalence band, the labels that do not drift, the streams with four concepts, the roots-only control, the vectorised booster per label and the checks of the server runs.
 
-The table and figure numbers below are those of the manuscript of 17 December 2026. On an Apple M3 the full analysis takes about 1 hour with four processes (3.6 hours of CPU time), most of it in `rules`, which applies the online decision rules to every saved score matrix, and in `main` and `earlier`, which read the scores of the two evaluation rounds. A subset is computed with `--only`:
+The table and figure numbers below are those of the manuscript of 25 December 2026. On an Apple M3 the full analysis takes about 75 minutes with four processes (4.1 hours of CPU time), most of it in `rules`, which applies the online decision rules to every saved score matrix, and in `main` and `earlier`, which read the scores of the two evaluation rounds. A subset is computed with `--only`:
 
 | Part | Outputs | Article |
 |---|---|---|
-| `main` | `tab_main`, `tab_groups`, `tab_app_families`, `tab_app_groups_ex`, `tab_app_groups_ham`, `tab_app_macro`, `tab_app_micro`, `tab_app_hamming`, `fig_cd_cut_macro`, `fig_cd_cut_micro` | Tables 2, 3, 11, 12, 13, 25, 26 and 27, Fig. 3, Sects. 5.1 and 5.2, Appendices E and M |
+| `main` | `tab_main`, `tab_groups`, `tab_app_families`, `tab_app_groups_ex`, `tab_app_groups_ham`, `tab_app_macro`, `tab_app_micro`, `tab_app_hamming`, `Fig3` | Tables 2, 3, 11, 12, 13 and 28 to 31, Fig. 3, Sects. 5.1 and 5.2, Appendices D, E, F, K and M |
 | `earlier` | `tab_app_sketch` | Table 8, Sect. 4.5, Appendix A |
-| `sgbt` | `tab_app_sgbt`, `tab_app_k10` | Tables 16 and 17, Sect. 5.6, Appendix I |
-| `ablation` | `tab_ablation`, `tab_app_ablnothr` | Tables 4 and 22, Sect. 5.3, Appendices G and K |
-| `cost` | `tab_cost`, `fig_cost`, `fig_quality_cost` | Table 14, Figs. 2 and 4, Sect. 5.4, Appendix G |
-| `drift` | `tab_drift`, `fig_drift` | Table 15, Fig. 5, Sect. 5.5, Appendix H |
-| `sensitivity` | `tab_app_sens_dense`, `tab_app_sens_sparse` | Tables 18 and 19, Appendix J |
+| `sgbt` | `tab_app_sgbt`, `tab_app_k10` | Tables 18 and 19, Sect. 5.6, Appendix I |
+| `ablation` | `tab_ablation`, `tab_app_ablnothr` | Tables 4 and 24 (Holm correction over the five variants of each regime; the dense initial predictor alone is tested separately), Sect. 5.3, Appendices G and K |
+| `decomposition` | `tab_app_seqabl` | Table 25, Appendix K |
+| `roots` | numbers | Appendix K |
+| `sharing` | `tab_app_sharecost` | Table 16, Appendix G |
+| `vectorized` | numbers | Abstract, Sects. 5.3 and 6, Appendix G (paragraph after Table 16) |
+| `labels` | numbers | Appendices F and H |
+| `cost` | `tab_cost`, `Fig2`, `Fig4` | Table 14, Figs. 2 and 4, Sect. 5.4, Appendix G |
+| `scale` | `tab_app_scale` | Table 15, Fig. 2, Sect. 5.4, Appendix G |
+| `drift` | `tab_drift`, `Fig5` | Table 17, Fig. 5, Sect. 5.5, Appendix H |
+| `sensitivity` | `tab_app_sens_dense`, `tab_app_sens_sparse` | Tables 20 and 21, Appendix J |
 | `tuning` | numbers | Tables 6 and 7, Sect. 4.3 |
-| `datasets` | numbers | Tables 1 and 9, Sect. 5.2, Appendix C |
+| `datasets` | numbers | Tables 1 and 9, Appendix C |
 | `validation` | `tab_valid` | Table 10, Appendix D |
-| `rules` | `tab_app_rules`, `tab_app_bestt` | Tables 20 and 21, Appendix K |
-| `batch` | `tab_app_batch`, `tab_app_batchk10` | Tables 23 and 24, Appendix L |
+| `rules` | `tab_app_rules`, `tab_app_bestt` | Tables 22 and 23, Appendix K |
+| `batch` | `tab_app_batch`, `tab_app_batchk10` | Tables 26 and 27, Appendix L |
 
-Selecting `sgbt`, `cost`, `drift`, `earlier`, `rules` or `batch` also computes `main`, on which they depend, and `batch` also computes `rules`; `--workers` sets the number of processes of `rules`. `datasets` reads the real datasets, which are downloaded if absent, and `validation` reads the published per-dataset results of MLHAT in `external/mlhat/` and reruns ML-BELS on the validation datasets when its scores are absent.
+Selecting `sgbt`, `cost`, `drift`, `earlier`, `rules` or `batch` also computes `main`, on which they depend, and `batch` also computes `rules`; `--workers` sets the number of processes of `rules`, `roots`, `labels` and `decomposition`. `datasets` reads the real datasets, which are downloaded if absent, and `validation` reads the published per-dataset results of MLHAT in `external/mlhat/` and reruns ML-BELS on the validation datasets when its scores are absent.
 
 ## Running the experiments
 
@@ -137,23 +144,34 @@ python -m experiments.launch <experiment>
 | `evaluation` | 9 methods, 31 datasets, all seeds (1,026 runs) | `runs/evaluation` | 431 h |
 | `earlier` | dense configuration of the first evaluation round, 21 dense datasets | `runs/evaluation` | 1 h |
 | `sgbt` | BR-SGBT, 31 datasets, seeds 1 to 4 | `runs/sgbt_evaluation` | 9 h |
-| `ablation` | 6 variants on the 21 dense datasets, 6 variants on the 10 sparse datasets, initial predictor alone on the dense datasets | `runs/ablation`, `runs/ablation_sparse` | 12 h |
-| `timing` | ablation variants, isolated runs on 3 datasets | `runs/timing` | 0.3 h |
+| `ablation` | 5 variants on the 21 dense datasets, 5 variants on the 10 sparse datasets, initial predictor alone on the dense datasets | `runs/ablation`, `runs/ablation_sparse` | 9 h |
+| `roots_only` | 40 trees that never split (`-D0`), 31 datasets, all seeds | `runs/roots_only` | 1.4 h |
+| `decomposition_tuning` | parallel trees (`-Par`) on the 9 dense tuning streams, seeds 101 and 102, and the scale of their sum selected on them | `runs/decomposition_tuning` | 0.2 h (server) |
+| `decomposition` | MuSt-GBT, parallel trees and bagging on the 21 dense datasets, with the initial predictor and the sum of the trees saved for every instance, and the scores of boosting and bagging | `runs/decomposition` | 4.4 h (server) |
+| `timing` | ablation variants, isolated runs on 3 datasets | `runs/timing` | 0.2 h |
 | `cost` | 10 methods, 6 datasets, three repetitions, isolated runs | `runs/cost_r1` to `runs/cost_r3` | 35 h |
-| `scaling` | 10 methods, 10 to 200 labels, isolated runs | `runs/scaling` | 16 h |
+| `scaling` | 10 methods, 10 to 200 labels from one generator with 20 features, isolated runs | `runs/scaling` | 16 h |
+| `learnability` | a random forest per label on half of each stream: 4 synthetic dense tuning streams (seeds 101 and 102) and 11 candidate scaling streams | `runs/learnability` | not recorded |
+| `scale_learnable` | 10 methods and the three MOA ensembles, 10 to 100 labels with two features per label; 10 methods, 10 labels with 50 to 200 features; 10 methods and the MOA ensembles, 50 of the 100 labels; isolated runs | `runs/scale_learnable` | 39 h |
 | `sensitivity` | one hyperparameter at a time around the selected configurations, tuning streams | `runs/sensitivity` | 5 h |
 | `validation` | integrations on the datasets of the published comparisons | `runs/validation` | 0.2 h |
 | `batch_tuning` | batch reference, 8 configurations drawn from a grid of 48, 13 tuning streams, seeds 101 and 102 | `runs/batch_tuning` | 6.1 h |
 | `batch` | batch reference, selected configuration, 31 datasets; seed 1 only where the data do not depend on the seed | `runs/batch` | 22 h |
 | `moa_tuning` | MOA versions of BR-ARF, BR-SRP and BR-LevBag with the configurations selected in River, 13 tuning streams | `runs/moa_tuning` | 15 h |
 | `moa_cost` | the same three ensembles in MOA, 6 datasets, three repetitions, isolated runs | `runs/moa_cost_r1` to `runs/moa_cost_r3` | 6.7 h |
-| `per_label_server` | one booster per label on the 9 Part streams, seeds 1 to 4, limits of 8,000 MB and 18.3 h | `runs/per_label_server` | 12 h (server) |
+| `per_label_server` | one booster per label on the 9 Part streams, seeds 1 to 4, limits of 8,000 MB and 18.3 h, and on mediamill, seeds 2 to 4, limits of 64,000 MB and 18.3 h | `runs/per_label_server` | 25 h (server) |
+| `per_label_cost` | MuSt-GBT and one booster per label, 11 dense datasets, three repetitions, isolated runs | `runs/per_label_cost_r1` to `runs/per_label_cost_r3` | 1.0 h |
+| `per_label_cost_server` | the same two models on the same 11 datasets, all seeds | `runs/per_label_cost_server` | 4.6 h (server) |
+| `per_label_counts` | the same two models, one seed per dataset, with the tree nodes and histogram cells counted per instance | `runs/per_label_counts` | not recorded |
+| `batch_cost` | batch reference, 6 datasets, three repetitions (one on mediamill), isolated runs | `runs/batch_cost_r1` to `runs/batch_cost_r3` | 2.6 h |
+| `multi_drift` | 9 methods, two streams with four concepts, seeds 1 to 4 | `runs/multi_drift` | 37 h (server) |
 | `cap` | BR-ARF, BR-SRP and BR-LevBag in River without the memory cap per tree, 4 datasets | `runs/cap` | 6.8 h |
 | `sgbt_reference` | BR-SGBT reference run on genbase, seeds 101 and 102 | `runs/sgbt_reference` | 0.15 h |
+| `vectorized` | MuSt-GBT, one booster per label and its vectorised version (`BRV-sGBDT`), on the 11 datasets of `per_label_cost`, the four Part streams with 10 to 100 labels and two features per label (seed 1) and mediamill (seed 2); three repetitions, isolated runs, each in a new process, without the limits of 3,000 MB and 12 h | `runs/vectorized_r1` to `runs/vectorized_r3` | 32 h (server) |
 
 The times exclude the runs that did not finish, each of which can take up to the CPU limit.
 
-`--workers` sets the number of parallel runs (default 4); `timing`, `cost`, `scaling`, `moa_cost` and `sgbt_reference` always run one at a time, `moa_tuning` at most two and `cap` at most three. `per_label_server` uses a memory limit of 8,000 MB and was run on the Linux server described below. A run whose record exists is skipped, so an interrupted experiment resumes where it stopped. The tables are then computed from the new runs with:
+`--workers` sets the number of parallel runs (default 4); `timing`, `cost`, `scaling`, `scale_learnable`, `per_label_cost`, `batch_cost`, `moa_cost`, `sgbt_reference` and `vectorized` always run one at a time, `moa_tuning` at most two and `cap` at most three. `per_label_server`, `per_label_cost_server`, `multi_drift`, `decomposition_tuning`, `decomposition` and `vectorized` were run on the Linux server described below; `per_label_server` uses memory limits of 8,000 MB and 64,000 MB. A run whose record exists is skipped, so an interrupted experiment resumes where it stopped. The tables are then computed from the new runs with:
 
 ```
 python -m analysis --runs runs --out outputs_new
@@ -184,15 +202,15 @@ Each run is limited to 3,000 MB of memory and 12 h of CPU time, with MB = 2^20 b
 - MOA methods: a JVM heap of 3,000 MB (`-Xmx3000m`) and the CPU time of the JVM process, read with `ps` every 5 s.
 - ML-BELS: no check during the run; its peak resident set size in the records is at most 2,013 MB.
 
-A run that exceeds a limit is recorded as DNF with `status` set to `memory_limit` or `time_limit`. A dataset is DNF for a method if any of its seeds is DNF, and DNF receives the worst rank. In `tuning`, `evaluation`, `earlier` and `sgbt`, once a seed of a (stream, model) pair reaches the time limit, the other seeds are recorded as time DNF without running (`inferred_from_seed`). In `scaling`, a method that does not finish with L labels is recorded as DNF for larger L (`inferred`). A run that exceeds twice the CPU limit in wall-clock time stops with `status` `wall_backstop` and must be run again. A time DNF counts only if the machine wrote no page to swap during the run; otherwise its record is deleted and the run is repeated alone on the machine. The records written from 2 December 2026 hold the swap activity measured during the run (`swap*`, `valid`); the two time DNFs of the main evaluation were repeated alone in this way and finished (`records/runs/rerun`), so all DNFs in the tables are memory DNFs. The swap monitor, which read `vm_stat` on macOS, is not part of this repository.
+A run that exceeds a limit is recorded as DNF with `status` set to `memory_limit` or `time_limit`. A dataset is DNF for a method if any of its seeds is DNF, and DNF receives the worst rank. In `tuning`, `evaluation`, `earlier` and `sgbt`, once a seed of a (stream, model) pair reaches the time limit, the other seeds are recorded as time DNF without running (`inferred_from_seed`). In `scaling` and `scale_learnable`, a method that does not finish on a stream is recorded as DNF on the larger streams of the same series (`inferred`). A run that exceeds twice the CPU limit in wall-clock time stops with `status` `wall_backstop` and must be run again. A time DNF counts only if the machine wrote no page to swap during the run; otherwise its record is deleted and the run is repeated alone on the machine. The records written from 2 December 2026 hold the swap activity measured during the run (`swap*`, `valid`); the two time DNFs of the main evaluation were repeated alone in this way and finished (`records/runs/rerun`), so all DNFs in the tables are memory DNFs. The swap monitor, which read `vm_stat` on macOS, is not part of this repository.
 
 The MOA versions of BR-ARF, BR-SRP and BR-LevBag (`MOA-BR-*` models, `java/bridge/MOABRRawRunner.java`) run `multitarget.BasicMultiLabelLearner` with `meta.AdaptiveRandomForest`, `meta.StreamingRandomPatches` and `meta.LeveragingBag`, with the configurations selected in River translated option by option (`moa_bridge.br_spec`). The score of each label is the vote of its ensemble before the normalisation of the multi-label learner. The JVM loads the `sizeofag` agent of MOA and opens `java.util` and `java.lang` to it, so that the size of the trees is measured; their records hold the peak heap in use read from the garbage collector log (`heap_used_peak_mb`). These runs are a reference for cost only.
 
 The batch reference (`XGB-*` models, `mlstream/batch_xgb.py`) predicts the running label frequency until the first `r` instances have been seen and then retrains a multi-output XGBoost model (`multi_strategy="multi_output_tree"`, `hist`, one thread) from scratch every `r` instances on the last `w`. XGBoost is deterministic for fixed data: on `langlog_ord`, whose order does not depend on the seed, seeds 101 and 102 give identical scores for the eight configurations drawn, so the streams whose data do not depend on the seed were run with seed 1 only, and the analysis uses that run for every seed.
 
-The CPU times compared in the article come from isolated runs (`timing`, `cost`, `scaling`): one run at a time, with no other experiment on the machine. `cost` reports the median of three repetitions, except for a single run of BR-ARF, BR-SRP, BR-LevBag and BR-SGBT on mediamill; DNFs of the first repetition are not repeated. Peak memory is the peak physical footprint for MuSt-GBT and the peak resident set size for ML-BELS and the MOA methods.
+The CPU times compared in the article come from isolated runs (`timing`, `cost`, `scaling`, `scale_learnable`, `per_label_cost`, `batch_cost`, `vectorized`): one run at a time, with no other experiment on the machine. `cost` reports the median of three repetitions, except for a single run of BR-ARF, BR-SRP, BR-LevBag and BR-SGBT on mediamill; DNFs of the first repetition are not repeated. Peak memory is the peak physical footprint for MuSt-GBT and the peak resident set size for ML-BELS and the MOA methods.
 
-All runs were made on an Apple M3 (4 performance and 4 efficiency cores) with 16 GB of memory and macOS 14.5, with four runs at a time outside the isolated experiments, except the BR-SGBT runs of `tuning` and `sgbt`. These ran on a Linux server with two AMD EPYC 7282 processors and 125 GB of memory, eight at a time, with the CPU limit multiplied by 1.5246, the ratio of the CPU times of the server and of the Mac measured on a reference run (18.3 h). The runs of one booster per label on the nine Part streams were also repeated on the server (`per_label_server`), with a memory limit of 8,000 MB and 18.3 h of CPU time; on the Mac, 31 of these 36 runs exceed 3,000 MB. On the server, peak memory is read with `getrusage` (`peak_footprint_mb` during the stream). The isolated runs of BR-SGBT were made on the Mac. The floating-point functions of the two machines can change rare decisions of the trees.
+All runs were made on an Apple M3 (4 performance and 4 efficiency cores) with 16 GB of memory and macOS 14.5, with four runs at a time outside the isolated experiments, except the BR-SGBT runs of `tuning` and `sgbt` and the experiments `per_label_server`, `per_label_cost_server`, `multi_drift`, `decomposition_tuning`, `decomposition` and `vectorized`. These ran on a Linux server with two AMD EPYC 7282 processors and 125 GB of memory, several at a time, except `vectorized`, whose runs were made one at a time with no other run of ours on the server. The BR-SGBT runs and `per_label_server` ran with the CPU limit multiplied by 1.5246, the ratio of the CPU times of the server and of the Mac measured on a reference run (18.3 h); `per_label_server` used a memory limit of 8,000 MB on the nine Part streams, on which 31 of the 36 runs exceed 3,000 MB on the Mac, and of 64,000 MB on mediamill. `vectorized` stops a run whose peak resident set size exceeds 100,000 MB. The other server runs used the limits of the Mac, and the CPU times of `per_label_cost_server` are compared only as ratios between its two models. On the server, peak memory is read with `getrusage` (`peak_footprint_mb` during the stream). The isolated runs of BR-SGBT were made on the Mac. The floating-point functions of the two machines can change rare decisions of the trees; in `multi_drift`, the three BR ensembles of River give different scores on the two machines from the start of the stream, with the same versions of River, NumPy and Python.
 
 ## Run records
 
@@ -214,15 +232,21 @@ The runs of the selected configurations were made in several rounds, kept in sep
 | `cost_r1` to `cost_r3`, `scaling` | Isolated runs for the cost and scaling analyses |
 | `sgbt_tuning`, `sgbt_evaluation` | BR-SGBT |
 | `tuning`, `sensitivity`, `validation` | Tuning, sensitivity and validation |
-| `per_label_server` | One booster per label on the Part streams, run on the Linux server; first in the order of the ablation |
-| `batch_tuning`, `batch` | Batch reference |
+| `per_label_server` | One booster per label on the Part streams and on mediamill, run on the Linux server; first in the order of the ablation |
+| `roots_only` | Trees that never split |
+| `decomposition_tuning`, `decomposition` | Initial predictor and sum of the trees per instance for boosting, parallel trees and bagging (`comps/`, float32); scores of boosting and bagging (`scores/`), compared with those of `ablation` |
+| `per_label_cost_r1` to `per_label_cost_r3`, `per_label_cost_server`, `per_label_counts` | One booster per label against the full method: isolated runs, server runs and counts per instance |
+| `vectorized_r1` to `vectorized_r3` | Full method, one booster per label and its vectorised version, isolated runs on the server: CPU and wall-clock time, peak resident set size of the process in MB (`peak_memory_mb`, VmHWM; not recorded in five runs of the first repetition on two RBF streams), load average of the server at the start and end, and the SHA-256 digest of the float32 score matrix (`scores_sha256`), which is compared between the two boosters per label |
+| `learnability`, `scale_learnable` | Learnability of the candidate scaling streams and the scaling series used in the article |
+| `multi_drift` | Streams with four concepts |
+| `batch_tuning`, `batch`, `batch_cost_r1` to `batch_cost_r3` | Batch reference |
 | `moa_tuning`, `moa_cost_r1` to `moa_cost_r3` | MOA versions of the BR ensembles of trees |
 | `cap` | BR ensembles in River without the memory cap per tree |
 | `sgbt_reference` | BR-SGBT reference run on genbase on the two machines |
 
 ## Names of the MuSt-GBT configurations
 
-`sGBDT-MO` is MuSt-GBT and `BR-sGBDT` its version with one booster per label. Tokens: `g` grace period; `d` split confidence δ; `l` L2 regularisation λ; `s` number of boosting steps (`s0` = initial predictor only); `NBinit` naive Bayes initial predictor; `NBplatt` Platt calibration of that predictor; `STinit` stacked initial predictor; `K8` label sketch of dimension 8, used when there are at least 16 labels; `Kmem1750` exact histograms until they use 1,750 MB, then the sketch; `mf100` each tree sees a random subset of at most 100 features; `D10` maximum depth 10; `Anone` no tree replacement (without it, a tree is replaced when its ADWIN detector signals a drift); `Bag` online bagging instead of boosting. The values of the parameters not in the name are the defaults of `StreamingGBDTMO` in `mlstream/mo_tree.py`.
+`sGBDT-MO` is MuSt-GBT and `BR-sGBDT` its version with one booster per label; `BRV-sGBDT` computes the same booster per label in vectorised form (`mlstream/br_vec.py`). Tokens: `g` grace period; `d` split confidence δ; `l` L2 regularisation λ; `s` number of boosting steps (`s0` = initial predictor only); `NBinit` naive Bayes initial predictor; `NBplatt` Platt calibration of that predictor; `STinit` stacked initial predictor; `K8` label sketch of dimension 8, used when there are at least 16 labels; `Kmem1750` exact histograms until they use 1,750 MB, then the sketch; `mf100` each tree sees a random subset of at most 100 features; `D10` maximum depth 10 (`D0`: the trees never split); `Anone` no drift detector; `Bag` online bagging instead of boosting; `Par` trees fitted in parallel to the derivatives at the initial predictor, with unit weights (`decomposition`). The values of the parameters not in the name are the defaults of `StreamingGBDTMO` in `mlstream/mo_tree.py`.
 
 ## License
 

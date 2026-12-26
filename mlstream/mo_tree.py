@@ -3,7 +3,6 @@ from __future__ import annotations
 import math
 
 import numpy as np
-from river import drift
 
 
 class Binner:
@@ -201,18 +200,16 @@ class NaiveBayesStats:
 
 class StreamingGBDTMO:
     def __init__(self, n_labels, n_features, n_steps=20, lr=0.3, feat_pct=0.75, lam=1.0, n_bins=32, warmup=200,
-                 grace_period=25, delta=0.05, tau=0.05, max_depth=6, adapt="tree", prior_decay=0.999, init="prior",
+                 grace_period=25, delta=0.05, tau=0.05, max_depth=6, prior_decay=0.999, init="prior",
                  init_clip=4.0, init_platt=False, sketch_k=0, max_feats=None, combine="boost", sketch_mem_mb=None,
                  seed=0):
-        assert combine in ("boost", "bag"), combine
-        assert adapt in ("tree", "none"), adapt
+        assert combine in ("boost", "bag", "par"), combine
         assert init in ("prior", "nb", "stack"), init
         self.L, self.d = n_labels, n_features
         self.combine = combine
         self.rng = np.random.default_rng(seed)
         self.binner = Binner(n_bins, warmup)
         self.lr = lr
-        self.replace_on_drift = adapt == "tree"
         self.n_seen = 0
         k = max(1, int(round(n_features * feat_pct)))
         if max_feats:
@@ -228,11 +225,9 @@ class StreamingGBDTMO:
             self._P = proj
             self.tree_kw["proj"] = None
         self.trees = [MOGradTree(n_labels, f, **self.tree_kw) for f in self.feats]
-        self.detectors = [drift.ADWIN() for _ in range(n_steps)] if self.replace_on_drift else None
         self.ps = np.zeros(n_labels)
         self.pw = np.zeros(n_labels)
         self.prior_decay = prior_decay
-        self.n_replacements = 0
         self.init = init
         if init == "stack":
             from .models import OnlineLR
@@ -280,9 +275,34 @@ class StreamingGBDTMO:
         F = self._start(v)
         if self.combine == "bag":
             return F + np.mean([t.predict(xb) for t in self.trees], axis=0)
+        if self.combine == "par":
+            return F + self.lr * self._sum(xb)
         for t in self.trees:
             F = F + self.lr * t.predict(xb)
         return F
+
+    def _sum(self, xb):
+        R = 0.0
+        for t in self.trees:
+            R = R + t.predict(xb)
+        return R
+
+    def components(self, x):
+        v, xb = self._vec(x)
+        F0 = self._start(v)
+        outs = [t.predict(xb) for t in self.trees]
+        R = 0.0
+        for o in outs:
+            R = R + o
+        if self.combine == "bag":
+            z = F0 + np.mean(outs, axis=0)
+        elif self.combine == "par":
+            z = F0 + self.lr * R
+        else:
+            z = F0
+            for o in outs:
+                z = z + self.lr * o
+        return F0, np.asarray(R, dtype=float), z
 
     def predict_proba(self, x):
         return _sigmoid(self.raw(x))
@@ -316,22 +336,11 @@ class StreamingGBDTMO:
             self.nb.Q *= self.prior_decay
             self.nb.update(v, y, np.ones(self.L))
         bag_sum = 0.0
-        for s, t in enumerate(self.trees):
+        for t in self.trees:
             out = t.predict(xb)
             p = _sigmoid(F)
             g = p - y
             h = np.maximum(p * (1 - p), 1e-6)
-            if self.replace_on_drift:
-                tgt = np.clip(-g / h, -4, 4)
-                err = float(np.mean((out - tgt) ** 2))
-                det = self.detectors[s]
-                before = det.estimation
-                det.update(err)
-                if det.drift_detected and det.estimation > before:
-                    self.trees[s] = t = MOGradTree(self.L, self.feats[s], **self.tree_kw)
-                    self.detectors[s] = drift.ADWIN()
-                    self.n_replacements += 1
-                    out = np.zeros(self.L)
             if self.combine == "bag":
                 k = int(self.rng.poisson(1.0))
                 if k:
@@ -339,7 +348,8 @@ class StreamingGBDTMO:
                 bag_sum = bag_sum + out
                 continue
             t.learn(xb, g, h, binned=binned)
-            F = F + self.lr * out
+            if self.combine == "boost":
+                F = F + self.lr * out
         self.n_seen += 1
         mb = sum(t.hist_bytes for t in self.trees) / 2 ** 20
         self.hist_mb_peak = max(self.hist_mb_peak, mb)
@@ -354,10 +364,6 @@ class BRStreamingGBDT:
     def __init__(self, n_labels, n_features, seed=0, **kw):
         self.L = n_labels
         self.models = [StreamingGBDTMO(1, n_features, seed=seed + 1000 * j, **kw) for j in range(n_labels)]
-
-    @property
-    def n_replacements(self):
-        return sum(m.n_replacements for m in self.models)
 
     def predict_proba(self, x):
         return np.array([m.predict_proba(x)[0] for m in self.models])

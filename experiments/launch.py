@@ -3,6 +3,8 @@ from __future__ import annotations
 import argparse
 import json
 
+import numpy as np
+
 from experiments import config as C
 from experiments.run import out_path, run_jobs
 
@@ -49,6 +51,11 @@ def ablation(a):
     run_jobs(sparse, C.RUNS / "ablation_sparse", a.workers, C.MAX_HOURS)
 
 
+def roots_only(a):
+    jobs = [(s, C.ROOTS_ONLY[C.regime(s)], seed) for s in C.STREAMS for seed in C.seeds(s)]
+    run_jobs(jobs, C.RUNS / "roots_only", a.workers, C.MAX_HOURS)
+
+
 def isolated(jobs, folder):
     run_jobs(jobs, C.RUNS / folder, 1, C.MAX_HOURS)
 
@@ -71,22 +78,62 @@ def cost(a):
                 isolated([(s, m, seed)], f"cost_r{rep}")
 
 
-def scaling(a):
-    out = C.RUNS / "scaling"
+def monotone(streams, models, folder):
+    out = C.RUNS / folder
     dnf = {}
-    for s in C.SCALE_STREAMS:
-        for fam in C.SELECTED:
-            m = C.SELECTED[fam]["dense"]
+    for s in streams:
+        for m in models:
             f = out_path(out, s, m, 1)
-            if fam in dnf and not f.exists():
+            if m in dnf and not f.exists():
                 f.parent.mkdir(parents=True, exist_ok=True)
-                f.write_text(json.dumps({"stream": s, "model": m, "seed": 1, "status": dnf[fam][1], "inferred": True,
-                                         "detail": f"DNF inferred from {dnf[fam][0]} (monotone in L)"}))
+                f.write_text(json.dumps({"stream": s, "model": m, "seed": 1, "status": dnf[m][1], "inferred": True,
+                                         "detail": f"DNF inferred from {dnf[m][0]} (monotone in the size)"}))
                 continue
-            isolated([(s, m, 1)], "scaling")
+            isolated([(s, m, 1)], folder)
             r = json.loads(f.read_text())
-            if r.get("status") and fam not in dnf:
-                dnf[fam] = (s, r["status"])
+            if r.get("status") in ("memory_limit", "time_limit") and m not in dnf:
+                dnf[m] = (s, r["status"])
+
+
+def scaling(a):
+    monotone(C.SCALE_STREAMS, [C.SELECTED[fam]["dense"] for fam in C.SELECTED], "scaling")
+
+
+def forest_micro(stream, seed, workers):
+    from sklearn.ensemble import RandomForestClassifier
+    from sklearn.metrics import f1_score
+
+    from mlstream.streams import load_stream
+
+    X, Y, _ = load_stream(stream, seed)
+    idx = np.random.RandomState(0).permutation(len(X))
+    tr, te = idx[: len(X) // 2], idx[len(X) // 2:]
+    P = np.zeros((len(te), Y.shape[1]), dtype=np.int8)
+    for j in range(Y.shape[1]):
+        P[:, j] = RandomForestClassifier(200, min_samples_leaf=3, random_state=0, n_jobs=workers).fit(
+            X[tr], Y[tr, j]).predict(X[te])
+    return {"stream": stream, "seed": seed, "micro_f1": float(f1_score(Y[te], P, average="micro", zero_division=0)),
+            "L": int(Y.shape[1]), "d": int(X.shape[1]), "card": float(Y.sum(1).mean())}
+
+
+def learnability(a):
+    out = C.RUNS / "learnability"
+    out.mkdir(parents=True, exist_ok=True)
+    jobs = [(s, seed) for s in C.LEARNABILITY_CALIBRATION for seed in C.TUNE_SEEDS]
+    jobs += [(s, 1) for s in C.LEARNABILITY_TESTED]
+    for s, seed in jobs:
+        f = out / f"{s}__s{seed}.json"
+        if not f.exists():
+            f.write_text(json.dumps(forest_micro(s, seed, a.workers)))
+            print(f.name, flush=True)
+
+
+def scale_learnable(a):
+    models = [C.SELECTED[fam]["dense"] for fam in C.SELECTED]
+    moa = [C.MOA_BR[fam]["dense"] for fam in C.MOA_BR]
+    monotone(C.SCALE_LABELS, models + moa, "scale_learnable")
+    monotone(C.SCALE_LABELS[:1] + C.SCALE_FEATURES, models, "scale_learnable")
+    monotone(C.SCALE_FIXED, models + moa, "scale_learnable")
 
 
 def sensitivity(a):
@@ -134,7 +181,6 @@ def batch(a):
 
 
 def moa_tuning(a):
-    streams = C.DENSE_TUNE + C.SPARSE_TUNE
     jobs = [(s, C.MOA_BR[fam][reg], seed) for reg in ("dense", "sparse") for s in C.TUNE[reg] for fam in C.MOA_BR
             for seed in C.TUNE_SEEDS]
     run_jobs(jobs, C.RUNS / "moa_tuning", min(a.workers, 2), C.MAX_HOURS)
@@ -148,15 +194,70 @@ def moa_cost(a):
             isolated([(s, C.MOA_BR[fam][C.regime(s)], seed) for fam in C.MOA_BR], f"moa_cost_r{rep}")
 
 
+def batch_cost(a):
+    for rep in C.COST_REPS:
+        for s, seed in C.COST_STREAMS:
+            if rep > 1 and s == "mediamill":
+                continue
+            isolated([(s, C.BATCH_SELECTED[C.regime(s)], seed)], f"batch_cost_r{rep}")
+
+
 def per_label_server(a):
-    jobs = [(s, C.ABLATION_DENSE["-shared"], seed) for seed in (1, 2, 3, 4) for s in C.PART]
-    run_jobs(jobs, C.RUNS / "per_label_server", a.workers, C.SERVER_MAX_HOURS, memory_mb=C.SERVER_MEMORY_MB)
+    m = C.ABLATION_DENSE["-shared"]
+    run_jobs([(s, m, seed) for seed in (1, 2, 3, 4) for s in C.PART], C.RUNS / "per_label_server", a.workers,
+             C.SERVER_MAX_HOURS, memory_mb=C.SERVER_MEMORY_MB)
+    run_jobs([("mediamill", m, seed) for seed in C.seeds("mediamill")], C.RUNS / "per_label_server", a.workers,
+             C.SERVER_MAX_HOURS, memory_mb=C.SERVER_MEMORY_LARGE_MB)
+
+
+SHARE_PAIR = (C.ABLATION_DENSE["full"], C.ABLATION_DENSE["-shared"])
+
+
+def per_label_cost(a):
+    for rep in C.COST_REPS:
+        for s, seed in C.SHARE_COST_STREAMS:
+            isolated([(s, m, seed) for m in SHARE_PAIR], f"per_label_cost_r{rep}")
+
+
+def per_label_cost_server(a):
+    jobs = [(s, m, seed) for s, _ in C.SHARE_COST_STREAMS for seed in C.seeds(s) for m in SHARE_PAIR]
+    run_jobs(jobs, C.RUNS / "per_label_cost_server", a.workers, C.MAX_HOURS)
+
+
+def per_label_counts(a):
+    from experiments import counts
+
+    counts.run(SHARE_PAIR)
 
 
 def cap(a):
     jobs = [(s, C.SELECTED[fam]["dense"] + "-nocap", seed) for s, seed in C.CAP_RUNS
             for fam in ("BR-ARF", "BR-SRP", "BR-LevBag")]
     run_jobs(jobs, C.RUNS / "cap", min(a.workers, 3), C.MAX_HOURS)
+
+
+def multi_drift(a):
+    jobs = [(s, C.SELECTED[fam]["dense"], seed) for s in C.MULTI_DRIFT for seed in C.seeds(s)
+            for fam in C.SELECTED if fam != "BR-SGBT"]
+    run_jobs(jobs, C.RUNS / "multi_drift", a.workers, C.MAX_HOURS)
+
+
+def decomposition_tuning(a):
+    from experiments import decomposition
+
+    decomposition.tune(a.workers)
+
+
+def decomposition(a):
+    from experiments import decomposition as dec
+
+    dec.main(a.workers)
+
+
+def vectorized(a):
+    from experiments import vectorized as vec
+
+    vec.main()
 
 
 def sgbt_reference(a):
@@ -167,7 +268,12 @@ def sgbt_reference(a):
 STEPS = {"tuning": tuning, "evaluation": evaluation, "earlier": earlier, "sgbt": sgbt, "ablation": ablation,
          "timing": timing, "cost": cost, "scaling": scaling, "sensitivity": sensitivity, "validation": validation,
          "batch_tuning": batch_tuning, "batch": batch, "moa_tuning": moa_tuning, "moa_cost": moa_cost,
-         "per_label_server": per_label_server, "cap": cap, "sgbt_reference": sgbt_reference}
+         "per_label_server": per_label_server, "cap": cap, "sgbt_reference": sgbt_reference,
+         "learnability": learnability, "scale_learnable": scale_learnable, "per_label_cost": per_label_cost,
+         "per_label_cost_server": per_label_cost_server, "per_label_counts": per_label_counts,
+         "roots_only": roots_only, "multi_drift": multi_drift,
+         "batch_cost": batch_cost, "decomposition_tuning": decomposition_tuning, "decomposition": decomposition,
+         "vectorized": vectorized}
 
 
 def main():

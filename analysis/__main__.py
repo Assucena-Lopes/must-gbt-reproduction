@@ -5,8 +5,8 @@ from pathlib import Path
 
 from . import common as K
 
-PARTS = ["main", "earlier", "sgbt", "ablation", "cost", "drift", "sensitivity", "tuning", "datasets", "validation",
-         "rules", "batch"]
+PARTS = ["main", "earlier", "sgbt", "ablation", "decomposition", "roots", "sharing", "labels", "cost", "scale", "drift",
+         "sensitivity", "tuning", "datasets", "validation", "rules", "batch", "vectorized"]
 
 
 def main():
@@ -38,9 +38,27 @@ def main():
     if "ablation" in a.only:
         from . import ablation
         ablation.run(num)
+    if "decomposition" in a.only:
+        from . import decomposition
+        decomposition.run(num, a.workers)
+    if "roots" in a.only:
+        from . import roots
+        roots.run(num, a.workers)
+    if "labels" in a.only:
+        from . import labels
+        labels.run(num, a.workers)
+    if "sharing" in a.only:
+        from . import sharing
+        sharing.run(num)
+    if "vectorized" in a.only:
+        from . import vectorized
+        vectorized.run(num)
     if "cost" in a.only:
         from . import cost
         cost.run(num, all31)
+    if "scale" in a.only:
+        from . import scale
+        scale.run(num)
     if "drift" in a.only:
         from . import drift
         drift.run(num, order)

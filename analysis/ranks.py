@@ -6,11 +6,11 @@ import numpy as np
 import pandas as pd
 
 from experiments import config as C
-from mlstream import evaluate
+from mlstream import evaluate, mlbels
 
 from . import common as K
 
-RULES = ("cut", "native", "ranking", "ranking_json")
+RULES = ("cut", "native", "ranking", "ranking_json", "strict", "nonstrict", "nofirst", "nofirst_ranking")
 
 
 def _one(args):
@@ -33,15 +33,21 @@ def _one(args):
         assert S.shape == Y.shape, (f.name, S.shape, Y.shape)
         if fam == "ML-BELS":
             Srank = K.raw_scores(f)
-            strict = Srank > 0.5
+            strict, gt, ge = Srank > 0.5, Srank > 0.5, Srank >= 0.5
         else:
-            Srank, strict = S, S >= 0.5
+            Srank, strict, gt, ge = S, S >= 0.5, S > 0.5, S >= 0.5
         cut, native, rk = K.metrics(Y, strict), K.metrics(Y, S >= 0.5), K.ranking(Y, Srank)
+        c = mlbels.chunk_size_for(len(Y))
+        rkc = K.ranking(Y[c:], Srank[c:])
         ov = r.get("overall", {})
         b = {**base, "status": None, "cpu_s": r.get("cpu_time_s")}
-        rows += [{**b, "rule": "cut", **cut}, {**b, "rule": "native", **native},
+        rows += [{**b, "rule": "cut", **cut, "ties": int((S == 0.5).sum()), "pairs": S.size},
+                 {**b, "rule": "native", **native},
                  {**b, "rule": "ranking", **{k: rk[k] for k in K.RANK}},
-                 {**b, "rule": "ranking_json", **{k: ov.get(k) for k in K.RANK}}]
+                 {**b, "rule": "ranking_json", **{k: ov.get(k) for k in K.RANK}},
+                 {**b, "rule": "strict", **K.metrics(Y, gt)}, {**b, "rule": "nonstrict", **K.metrics(Y, ge)},
+                 {**b, "rule": "nofirst", **K.metrics(Y[c:], strict[c:])},
+                 {**b, "rule": "nofirst_ranking", **{k: rkc[k] for k in K.RANK}}]
     if Y is None:
         Y = K.labels(stream, seed)
     tb = evaluate.trivial_baselines(Y)
@@ -163,6 +169,19 @@ def trivial_numbers(num, d, all31):
     num.add("macro_f1: datasets on which MuSt-GBT has the best value (synthetic, real); of them, above the best trivial",
             f"{len(won)} ({sum(s in C.RBF + C.PART for s in won)}, {sum(s not in C.RBF + C.PART for s in won)}); "
             f"{sum(A.at[s, K.CONTROL] > best[s] for s in won)}")
+    above = A[K.CONTROL] > best
+    num.add("macro_f1: datasets by the position of MuSt-GBT and its value against the best trivial predictor", "")
+    for first in (True, False):
+        for ab in (True, False):
+            ss = [s for s in C.STREAMS if (s in won) == first and bool(above[s]) == ab]
+            num.add(f"  {'best of the nine' if first else 'another method is best'}, "
+                    f"{'above' if ab else 'not above'} the best trivial", f"{len(ss)}: {', '.join(ss)}")
+    num.add("macro_f1: datasets on which the first place is shared", str(sum((A.loc[s] == top[s]).sum() > 1 for s in C.STREAMS)))
+    for s in ("mediamill", "yeast", "20ng_ord"):
+        others = A.loc[s].drop(K.CONTROL)
+        num.add(f"macro_f1, {s}: MuSt-GBT; best other method; best trivial predictor",
+                f"{A.at[s, K.CONTROL]:.3f}; {others.max():.3f} ({', '.join(others.index[others.round(3) == round(others.max(), 3)])}); "
+                f"{best[s]:.3f} ({which[s]})")
     num.add("Part streams, mean macro-F1: predicting all labels / MuSt-GBT",
             f"{allt.loc[C.PART, 'trivial:all'].mean():.3f} / {A.loc[C.PART, K.CONTROL].mean():.3f}")
 
@@ -191,56 +210,101 @@ def unit_numbers(num, d, complete):
                     + ", ".join(f"{m} {r[m]:.2f}" for m in r.index if r[m] < r[K.CONTROL]))
 
 
-def cd_plot(ranks, cd, path):
+def protocol_numbers(num, d, complete):
+    x = K.used(d, "cut", C.STREAMS)
+    x = x[x.status.isna() & x.model.isin(K.ORDER)]
+    num.add("Saved scores equal to 0.5 (share of the pairs of instance and label, nine methods)",
+            f"{x.ties.sum() / x.pairs.sum():.2e}")
+    meas = {**K.THR, **K.RANK}
+    for streams in (C.STREAMS, complete):
+        changed = []
+        for met, low in K.THR.items():
+            base = K.compare(K.per_dataset(d, "cut", met, streams), low)
+            for rule in ("strict", "nonstrict"):
+                b = K.compare(K.per_dataset(d, rule, met, streams), low)
+                if b["rank"].idxmin() != base["rank"].idxmin() or b["marks"] != base["marks"]:
+                    changed.append(f"{met} ({rule})")
+        num.add(f"{len(streams)} datasets: measures whose first place or marks change with > 0.5 or >= 0.5 for all methods",
+                ", ".join(changed) or "none")
+    for streams in (C.STREAMS, complete):
+        cells, marks = [], []
+        for met, low in meas.items():
+            rule = "cut" if met in K.THR else "ranking"
+            base = K.compare(K.per_dataset(d, rule, met, streams), low)
+            b = K.compare(K.per_dataset(d, "nofirst" if rule == "cut" else "nofirst_ranking", met, streams), low)
+            r = b["rank"]
+            cells.append(f"{met} {r.idxmin()} (MuSt-GBT {r[K.CONTROL]:.2f}, ML-BELS {r['ML-BELS']:.2f}, "
+                         f"ML-BELS mark {b['marks']['ML-BELS']})")
+            marks += [f"{met} {m}" for m in b["marks"] if b["marks"][m] != base["marks"][m]]
+        num.add(f"{len(streams)} datasets without the first chunk of ML-BELS: first place by measure", "; ".join(cells))
+        num.add(f"{len(streams)} datasets without the first chunk of ML-BELS: marks that change", ", ".join(marks) or "none")
+    share = {s: mlbels.chunk_size_for(len(K.labels(s, C.seeds(s)[0]))) / len(K.labels(s, C.seeds(s)[0])) for s in C.STREAMS}
+    lo, hi = min(share, key=share.get), max(share, key=share.get)
+    num.add("First chunk of ML-BELS as a share of the stream: lowest, highest",
+            f"{share[lo]:.1%} ({lo}), {share[hi]:.1%} ({hi})")
+
+
+def cliques(rk, cd):
+    order = sorted(rk, key=rk.get)
+    out = []
+    for i in range(len(order)):
+        j = i
+        while j + 1 < len(order) and rk[order[j + 1]] - rk[order[i]] < cd:
+            j += 1
+        if j > i and not (out and out[-1][1] >= j):
+            out.append((i, j))
+    return order, out
+
+
+def cd_panel(ax, rk, cd, letter):
+    from .cost import AXIS, FS, INK, INK2
+
+    k = len(rk)
+    order, bars = cliques(rk, cd)
+    lo, hi = 1, k
+    ax.set_xlim(lo - 3.7, hi + 3.7)
+    ax.set_ylim(0, 1)
+    ax.axis("off")
+    top = 0.76
+    ax.plot([lo, hi], [top, top], color=INK, linewidth=0.8, solid_capstyle="butt")
+    for v in range(lo, hi + 1):
+        ax.plot([v, v], [top, top + 0.035], color=INK, linewidth=0.8)
+        ax.text(v, top + 0.06, str(v), ha="center", va="bottom", fontsize=FS, color=INK2)
+    ax.plot([lo, lo + cd], [0.945, 0.945], color=INK, linewidth=1.2)
+    for v in (lo, lo + cd):
+        ax.plot([v, v], [0.925, 0.965], color=INK, linewidth=0.8)
+    ax.text(lo + cd + 0.15, 0.945, f"CD = {cd:.2f}", ha="left", va="center", fontsize=FS, color=INK2)
+    ax.text(lo - 3.65, 0.945, letter, ha="left", va="center", fontsize=FS, color=INK)
+    half = (k + 1) // 2
+    step = 0.105
+    for side, names in (("left", order[:half]), ("right", order[half:][::-1])):
+        for i, m in enumerate(names):
+            y = top - 0.26 - i * step
+            x_txt = lo - 0.35 if side == "left" else hi + 0.35
+            ax.plot([rk[m], rk[m], x_txt], [top, y, y], color=AXIS if m != K.CONTROL else INK2, linewidth=0.7,
+                    solid_joinstyle="miter")
+            ax.text(x_txt - 0.08 if side == "left" else x_txt + 0.08, y, f"{m} ({rk[m]:.2f})",
+                    ha="right" if side == "left" else "left", va="center", fontsize=FS, color=INK,
+                    fontweight="bold" if m == K.CONTROL else "normal")
+    for n, (i, j) in enumerate(bars):
+        y = top - 0.06 - 0.048 * (n % 3)
+        ax.plot([rk[order[i]] - 0.06, rk[order[j]] + 0.06], [y, y], color=INK, linewidth=2.0, solid_capstyle="butt")
+
+
+def cd_figure(blocks):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    ink, muted, axis = "#1f1f1f", "#5c5c5c", "#8a8a8a"
-    r = ranks.sort_values()
-    k = len(r)
+    from .cost import save, style
 
-    def groups(r):
-        vals, out = list(r.values), []
-        for i in range(len(vals)):
-            j = max(jj for jj in range(i, len(vals)) if vals[jj] - vals[i] < cd)
-            if j > i and not any(a <= i and j <= b for a, b in out):
-                out.append((i, j))
-        return out
-
-    plt.rcParams.update({"font.family": "Helvetica", "font.size": 8})
-    nl = (k + 1) // 2
-    gs = groups(r)
-    fig, ax = plt.subplots(figsize=(372 / 72.27, 0.42 + 0.17 * nl + 0.12 * len(gs)))
-    lo, hi = 1, k
-    ax.set_xlim(lo - 2.6, hi + 2.6)
-    top = 0.0
-    ax.hlines(top, lo, hi, color=ink, lw=0.8)
-    for i in range(lo, hi + 1):
-        ax.vlines(i, top, top + 0.06, color=ink, lw=0.8)
-        ax.text(i, top + 0.1, str(i), ha="center", va="bottom", fontsize=7, color=muted)
-    ax.plot([lo, lo + cd], [top + 0.42, top + 0.42], color=ink, lw=1.2)
-    for x in (lo, lo + cd):
-        ax.vlines(x, top + 0.38, top + 0.46, color=ink, lw=0.8)
-    ax.text(lo + cd / 2, top + 0.5, f"CD = {cd:.2f}", ha="center", va="bottom", fontsize=7, color=ink)
-    gy = [top - 0.12 - 0.1 * g for g in range(len(gs))]
-    for (i, j), y in zip(gs, gy):
-        ax.plot([r.iloc[i] - 0.04, r.iloc[j] + 0.04], [y, y], color=ink, lw=1.8, solid_capstyle="round")
-    base = (gy[-1] if gy else top) - 0.16
-    for i, (nm, rank) in enumerate(r.items()):
-        left = i < nl
-        y = base - (i if left else k - 1 - i) * 0.17
-        xt = lo - 0.25 if left else hi + 0.25
-        ax.plot([rank, rank, xt], [top, y, y], color=axis, lw=0.7)
-        ax.text(xt + (-0.06 if left else 0.06), y, f"{nm} ({rank:.2f})", ha="right" if left else "left", va="center",
-                fontsize=8, color=ink, fontweight="bold" if nm == K.CONTROL else "normal")
-    ax.set_ylim(base - (nl - 1) * 0.17 - 0.12, top + 0.68)
-    ax.axis("off")
-    fig.subplots_adjust(left=0.0, right=1.0, top=1.0, bottom=0.0)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fig.savefig(path, bbox_inches="tight", pad_inches=0.02)
+    style(plt)
+    fig, axes = plt.subplots(len(blocks), 1, figsize=(5.17, 3.6))
+    for ax, b, letter in zip(axes, blocks, ("(a)", "(b)")):
+        cd_panel(ax, {m: K.r2(v) for m, v in b["rank"].items()}, b["cd"], letter)
+    fig.subplots_adjust(left=0.0, right=1.0, top=0.995, bottom=0.0, hspace=0.06)
+    save(fig, "Fig3.pdf")
     plt.close(fig)
-    print("wrote", path.relative_to(C.ROOT) if path.is_relative_to(C.ROOT) else path, flush=True)
 
 
 def run(num, d=None):
@@ -261,9 +325,7 @@ def run(num, d=None):
     for met, fname in (("macro_f1", "tab_app_macro.tex"), ("micro_f1", "tab_app_micro.tex"),
                        ("hamming_loss", "tab_app_hamming.tex")):
         K.write_table(fname, per_dataset_table(d, met, K.THR[met], met == "macro_f1"))
-    for met, tag in (("macro_f1", "macro"), ("micro_f1", "micro")):
-        b = all31[met]
-        cd_plot(b["rank"], b["cd"], K.OUT / "figures" / f"fig_cd_cut_{tag}.pdf")
+    cd_figure([all31["macro_f1"], all31["micro_f1"]])
 
     num.section("Main comparison, 0.5 threshold, 31 datasets")
     for met in K.THR:
@@ -287,6 +349,7 @@ def run(num, d=None):
                 ", ".join(f"{m} {rj[met]['rank'][m]:.2f}" for m in order))
     num.add("Datasets on which the nine methods finish every seed", f"{len(complete)}: {', '.join(complete)}")
     num.add("Datasets with a DNF of some method", ", ".join(s for s in C.STREAMS if s not in complete))
+    protocol_numbers(num, d, complete)
     for met in ("macro_f1", "example_acc", "micro_f1", "hamming_loss"):
         b = comp[met]
         num.add(f"{len(complete)} complete datasets, {met}: mean ranks",
@@ -312,7 +375,7 @@ def earlier_round(num, now=None):
     d = collect(K.EARLIER, sel)
     b = K.rank_block(matrices(d, "cut", K.THR), K.THR)
     num.section("Earlier round (sketch from the first instance in the dense regime)")
-    for met in ("macro_f1", "micro_f1"):
+    for met in K.THR:
         r = b[met]["rank"].sort_values()
         num.add(f"{met}: MuSt-GBT mean rank (position)", f"{r[K.CONTROL]:.2f} ({list(r.index).index(K.CONTROL) + 1})")
     if now is None:
@@ -343,6 +406,26 @@ def earlier_round(num, now=None):
     num.add(f"On the {len(aff)} datasets where they differ (other methods from the frozen round): MuSt-GBT mean rank, "
             "sketch from the first instance / memory budget",
             ", ".join(f"{met} {rk['first'][met]:.2f}/{rk['budget'][met]:.2f}" for met in meas))
+    sig = []
+    for tag, x, streams in (("31, first round", d, C.STREAMS), (f"{len(complete_streams(d))} complete, first round", d,
+                                                                  complete_streams(d)),
+                            ("31, other eight from the frozen round", mixed, C.STREAMS),
+                            (f"{len(complete_streams(now))} complete, other eight from the frozen round", mixed,
+                             complete_streams(now))):
+        mk = K.compare(K.per_dataset(x, "cut", "macro_f1", streams), False)["marks"]
+        sig.append(f"{tag}: {', '.join(m for m in K.ORDER if mk.get(m) == '+')}")
+    num.add("Sketch from the first instance, macro-F1: methods to which MuSt-GBT is significantly better", "; ".join(sig))
+    first = {}
+    for v, x in (("first", mixed), ("budget", now)):
+        A = K.per_dataset(x, "cut", "macro_f1", C.STREAMS)
+        best = best_trivial(now, "macro_f1", False)[0]
+        first[v] = ([s for s in C.STREAMS if A.at[s, K.CONTROL] > A.drop(columns=K.CONTROL).loc[s].max()],
+                    int((A[K.CONTROL] > best).sum()))
+    num.add("macro_f1, 31 datasets: MuSt-GBT has the best value, sketch from the first instance / memory budget (datasets "
+            "only with the budget); above the best trivial predictor, first / budget",
+            f"{len(first['first'][0])} / {len(first['budget'][0])} "
+            f"({', '.join(s for s in first['budget'][0] if s not in first['first'][0])}); "
+            f"{first['first'][1]} / {first['budget'][1]}")
     num.add("Largest difference of these mean ranks in Hamming loss, ranking loss and average precision",
             f"{max(abs(rk['first'][m] - rk['budget'][m]) for m in ('hamming_loss', 'ranking_loss', 'avg_precision')):.2f}")
     sketch_table(d, now, aff, labels)
